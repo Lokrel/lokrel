@@ -29,14 +29,27 @@ lokrel organizes 3D-printing models like a photo library. A model and its relate
 
 ### macOS (Universal 2) / macOS（Universal 2）
 
-- 📦 **GitHub Releases (Recommended) / GitHub Releases（推荐）**  
-  https://github.com/Lokrel/lokrel/releases
+- [下载 Lokrel 1.4.1 DMG / Download Lokrel 1.4.1 DMG](https://github.com/Lokrel/lokrel/releases/download/v1.4.1/Lokrel-1.4.1-macOS-Universal.dmg)
+- [SHA-256 校验文件 / SHA-256 checksum](https://github.com/Lokrel/lokrel/releases/download/v1.4.1/Lokrel-1.4.1-macOS-Universal.dmg.sha256)
+- [GitHub 发布说明 / Release notes](https://github.com/Lokrel/lokrel/releases/tag/v1.4.1)
 
-### 1.3.0 百度网盘下载 / Baidu Netdisk Download
+安装包已通过 Apple 公证。已安装的用户可以在 Lokrel 菜单中选择「检查更新…」。
 
-- ☁️ **Baidu Netdisk / 百度网盘**  
-  https://pan.baidu.com/s/1o1hNQm8DjAIrfQLon8WpVg
-  Extraction Code / 提取码: `h7n5`
+The installer is notarized by Apple. If Lokrel is already installed, choose “Check for Updates” from the Lokrel menu.
+
+### 百度网盘旧版 1.3.0 / Baidu Netdisk (1.3.0)
+
+- [百度网盘下载 1.3.0 / Download 1.3.0 via Baidu Netdisk](https://pan.baidu.com/s/1o1hNQm8DjAIrfQLon8WpVg?pwd=h7n5)，提取码 / extraction code `h7n5`。
+
+## 1.4.1 更新 / What's New in 1.4.1
+
+修复资料库根目录的「包含子文件夹」开关。关闭时只显示当前目录直属模型，开启时同时显示各级子目录中的模型。「全部模型」视图始终显示整个资料库。
+
+Fixed the Include Subfolders switch at the library root. Turn it off to show models directly in the current folder, or on to include models in nested folders. The All Models view always shows the full library.
+
+1.4 系列还改进了增量索引和 OBJ 预览，并加入了 3MF 项目详情、访达拖入和文件夹右键新建子文件夹。
+
+The 1.4 series also improved incremental indexing and OBJ previews, and added 3MF Project Details, drag-and-drop import from Finder, and subfolder creation from the folder context menu.
 
 ---
 
@@ -71,7 +84,9 @@ The saved library appears immediately the next time lokrel opens, followed by a 
 - **OBJ 预览**：OBJ 模型同样支持缩略图、材质读取和交互式 3D 查看。
 - **丰富元数据**：显示文件属性、3MF 内置作者、许可、创建软件和厂商字段；显示名称、作者、来源链接、许可和描述可以在 lokrel 中修改。
 - **自定义封面**：右键模型，可选择关联图片或本机 JPG/PNG。
-- **目录浏览**：左侧 Folders 区域按照原始目录结构浏览模型。
+- **目录浏览**：按原始目录结构浏览模型，按需包含子文件夹。右键文件夹可新建子文件夹。
+- **拖放文件**：从访达拖入模型进行导入，或将 Lokrel 中的项目拖到侧栏文件夹，在确认后移动整个项目。
+- **3MF 项目详情**：按空格预览后可打开「项目详情」，查看文件内嵌的图片、打印盘、打印配置、富文本描述和来源信息。
 - **标签管理**：创建、重命名或删除标签；使用数字快捷键设置标签，并支持拖放批量归类。
 - **筛选与批量操作**：按标签、导入时间、文件类型和收藏状态筛选；支持多选和批量删除。
 - **搜索与整理**：按模型名、关联文件名或标签实时搜索；支持收藏、标签、备注和撤销操作。
@@ -89,7 +104,9 @@ The saved library appears immediately the next time lokrel opens, followed by a 
 - **OBJ previews:** OBJ models also support thumbnails, material loading, and interactive 3D viewing.
 - **Rich metadata:** View file properties plus embedded 3MF author, license, source application, and vendor fields. Display name, author, source link, license, and description are editable inside lokrel.
 - **Custom covers:** Right-click a model to use a related image or choose a JPG/PNG from your Mac.
-- **Folder browsing:** The Folders section mirrors the original directory structure.
+- **Folder browsing:** Browse the original directory structure and include nested folders as needed. Right-click a folder to create a subfolder.
+- **Drag and drop:** Import models from Finder or drag a Lokrel project onto a sidebar folder and confirm the move.
+- **3MF Project Details:** Press Space to preview, then open Project Details for embedded images, build plates, print profiles, rich descriptions, and source information when available.
 - **Tag management:** Create, rename, or delete tags; use number shortcuts and drag-and-drop for batch tagging.
 - **Filters and batch actions:** Filter by tags, import date, file type, or favorites; select and delete multiple models.
 - **Search and organize:** Search model names, related filenames, or tags. Add favorites, tags, notes, and undo changes.
