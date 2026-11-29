@@ -5,7 +5,7 @@
 **A native macOS asset manager for local 3D printing model libraries.**  
 **本地 3D 打印模型库的原生 macOS 资源管理器。**
 
-Current version / 当前版本: `1.4.0`
+Current version / 当前版本: `1.4.1`
 
 [Download / 下载](#download--下载) · [Documentation / 文档](https://lokrel.github.io/lokrel/) · [Donate / 捐赠](#donate--捐赠)
 
