@@ -243,7 +243,7 @@ private struct DirectoryRow: View {
 
     var body: some View {
         Button {
-            appModel.selectedSection = isRoot ? .all : .folder(node.path)
+            appModel.selectedSection = .folder(node.path)
         } label: {
             HStack {
                 Label(node.name, systemImage: isRoot ? "externaldrive" : "folder")
@@ -271,8 +271,7 @@ private struct DirectoryRow: View {
     }
 
     private var isSelected: Bool {
-        if isRoot { return appModel.selectedSection == .all }
-        return appModel.selectedSection == .folder(node.path)
+        appModel.selectedSection == .folder(node.path)
     }
 }
 
