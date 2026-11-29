@@ -9,13 +9,20 @@ cd "$ROOT"
 ARM_SCRATCH="$ROOT/.build/arm64"
 INTEL_SCRATCH="$ROOT/.build/x86_64"
 INTEL_TRIPLE="x86_64-apple-macosx14.0"
+RELEASE_BUILD_ARGS=(-c release)
+# The macOS 27.2 Command Line Tools SDK cannot load the SwiftUI State macro.
+if [[ "$(xcode-select -p)" == "/Library/Developer/CommandLineTools" &&
+      "$(xcrun --sdk macosx --show-sdk-version)" == "27.2" ]] &&
+   COMPAT_SDK="$(xcrun --sdk macosx26.5 --show-sdk-path 2>/dev/null)"; then
+    RELEASE_BUILD_ARGS+=(--build-system native --sdk "$COMPAT_SDK")
+fi
 # SwiftPM uses each dependency's deployment target unless it is overridden.
 # Build the Intel dependencies for lokrel's macOS 14 floor so they do not autolink older runtime shims.
 INTEL_TARGET_ARGS=(--triple "$INTEL_TRIPLE" -Xswiftc -target -Xswiftc "$INTEL_TRIPLE")
-swift build -c release --triple arm64-apple-macosx14.0 --scratch-path "$ARM_SCRATCH"
-swift build -c release "${INTEL_TARGET_ARGS[@]}" --scratch-path "$INTEL_SCRATCH"
-ARM_BIN_DIR="$(swift build -c release --triple arm64-apple-macosx14.0 --scratch-path "$ARM_SCRATCH" --show-bin-path)"
-INTEL_BIN_DIR="$(swift build -c release "${INTEL_TARGET_ARGS[@]}" --scratch-path "$INTEL_SCRATCH" --show-bin-path)"
+swift build "${RELEASE_BUILD_ARGS[@]}" --triple arm64-apple-macosx14.0 --scratch-path "$ARM_SCRATCH"
+swift build "${RELEASE_BUILD_ARGS[@]}" "${INTEL_TARGET_ARGS[@]}" --scratch-path "$INTEL_SCRATCH"
+ARM_BIN_DIR="$(swift build "${RELEASE_BUILD_ARGS[@]}" --triple arm64-apple-macosx14.0 --scratch-path "$ARM_SCRATCH" --show-bin-path)"
+INTEL_BIN_DIR="$(swift build "${RELEASE_BUILD_ARGS[@]}" "${INTEL_TARGET_ARGS[@]}" --scratch-path "$INTEL_SCRATCH" --show-bin-path)"
 ARM_BIN="$ARM_BIN_DIR/lokrel"
 INTEL_BIN="$INTEL_BIN_DIR/lokrel"
 SPARKLE_FRAMEWORK="$ARM_BIN_DIR/Sparkle.framework"
