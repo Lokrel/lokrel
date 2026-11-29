@@ -5,7 +5,7 @@
 **A native macOS asset manager for local 3D printing model libraries.**  
 **本地 3D 打印模型库的原生 macOS 资源管理器。**
 
-Current version / 当前版本: `1.3.0`
+Current version / 当前版本: `1.4.0`
 
 [Download / 下载](#download--下载) · [Documentation / 文档](https://lokrel.github.io/lokrel/) · [Donate / 捐赠](#donate--捐赠)
 
@@ -32,7 +32,7 @@ lokrel organizes 3D-printing models like a photo library. A model and its relate
 - 📦 **GitHub Releases (Recommended) / GitHub Releases（推荐）**  
   https://github.com/Lokrel/lokrel/releases
 
-### 百度网盘下载 / Baidu Netdisk Download
+### 1.3.0 百度网盘下载 / Baidu Netdisk Download
 
 - ☁️ **Baidu Netdisk / 百度网盘**  
   https://pan.baidu.com/s/1o1hNQm8DjAIrfQLon8WpVg
