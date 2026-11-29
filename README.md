@@ -37,9 +37,9 @@ lokrel organizes 3D-printing models like a photo library. A model and its relate
 
 The installer is notarized by Apple. If Lokrel is already installed, choose “Check for Updates” from the Lokrel menu.
 
-### 百度网盘旧版 1.3.0 / Baidu Netdisk (1.3.0)
+### 百度网盘下载 / Baidu Netdisk Download
 
-- [百度网盘下载 1.3.0 / Download 1.3.0 via Baidu Netdisk](https://pan.baidu.com/s/1o1hNQm8DjAIrfQLon8WpVg?pwd=h7n5)，提取码 / extraction code `h7n5`。
+- [百度网盘下载 1.4.1 / Download 1.4.1 via Baidu Netdisk](https://pan.baidu.com/s/1Agvi_lA2MNQdVSKFDBDK7A?pwd=hpvl)，提取码 / extraction code `hpvl`。
 
 ## 1.4.1 更新 / What's New in 1.4.1
 
