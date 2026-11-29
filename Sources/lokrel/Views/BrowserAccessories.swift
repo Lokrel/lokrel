@@ -33,9 +33,10 @@ struct BrowserStatusBar: View {
                 Toggle(L10n.text("Expand Source Groups"), isOn: $appModel.showAllModels)
                     .toggleStyle(.switch).controlSize(.mini)
                     .help(L10n.text("Show every project in source groups, within the current filters"))
-                Toggle(L10n.text("Include Subfolders"), isOn: $appModel.includeSubfolders)
-                    .toggleStyle(.switch).controlSize(.mini)
-                    .disabled(!appModel.isBrowsingFolder)
+                if appModel.isBrowsingFolder {
+                    Toggle(L10n.text("Include Subfolders"), isOn: $appModel.includeSubfolders)
+                        .toggleStyle(.switch).controlSize(.mini)
+                }
                 Button { appModel.cardSize = max(130, appModel.cardSize - 20) } label: { Image(systemName: "minus") }
                     .help(L10n.text("Smaller cards"))
                 Slider(value: $appModel.cardSize, in: 130...320).frame(width: 90)

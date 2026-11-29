@@ -311,6 +311,18 @@ enum RoundThreeValidation {
         try check(app.filteredProjects.isEmpty, "Nested models must be hidden when subfolders are off")
         app.includeSubfolders = true
         try check(app.filteredProjects.map(\.name) == ["Nested"], "Turning on subfolders must immediately show nested models")
+
+        app.selectedSection = .folder(root.path)
+        try check(app.isBrowsingFolder && app.currentFolderURL?.path == root.path,
+                  "The library root must be browsable as a folder")
+        try check(Set(app.filteredProjects.map(\.name)) == ["First", "Drop", "Nested"],
+                  "The root folder must include nested models when subfolders are enabled")
+        app.includeSubfolders = false
+        try check(Set(app.filteredProjects.map(\.name)) == ["First", "Drop"],
+                  "The root folder must show only direct models when subfolders are disabled")
+        app.selectedSection = .all
+        try check(!app.isBrowsingFolder && Set(app.filteredProjects.map(\.name)) == ["First", "Drop", "Nested"],
+                  "All Models must show the entire library regardless of the folder preference")
     }
 
     private static func validateExternalRecovery(workspace: URL) async throws {
