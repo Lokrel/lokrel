@@ -261,3 +261,19 @@
 "Small Thumbnail" = "Small Thumbnail";
 "%@: %@ / %@" = "%@: %@ / %@";
 "%@ · %@" = "%@ · %@";
+
+"Expand Source Groups" = "Expand Source Groups";
+"Include Subfolders" = "Include Subfolders";
+"Copied %ld models to %@ · %ld name conflicts" = "Copied %ld models to %@ · %ld name conflicts";
+"Some dropped file URLs could not be read." = "Some dropped file URLs could not be read.";
+"Show Cover" = "Show Cover";
+"View 3D" = "View 3D";
+"Project Details" = "Project Details";
+"Open Original Page" = "Open Original Page";
+"Load Online Images" = "Load Online Images";
+"Model Pictures" = "Model Pictures";
+"Profile Pictures" = "Profile Pictures";
+"Print Plates" = "Print Plates";
+"Assembly Guide" = "Assembly Guide";
+"Bill of Materials" = "Bill of Materials";
+"Other Attachments" = "Other Attachments";

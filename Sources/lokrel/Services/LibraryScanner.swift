@@ -5,6 +5,8 @@ enum LibraryScanner {
     private static let modelExtensions: Set<String> = [
         "3mf", "stl", "step", "stp", "obj", "f3d", "iges", "igs"
     ]
+    static func isModelExtension(_ extensionName: String) -> Bool { modelExtensions.contains(extensionName.lowercased()) }
+
     private static let companionExtensions: Set<String> = [
         "jpg", "jpeg", "png", "webp", "pdf", "md", "txt"
     ]

@@ -32,14 +32,16 @@ actor ThumbnailService {
 
     nonisolated static func extractEmbeddedThumbnail(
         sourceURL: URL,
-        projectID: String
+        projectID: String,
+        cacheDirectory: URL? = nil
     ) throws -> String? {
-        let cacheFolder = try thumbnailCacheFolder()
+        let cacheFolder = try cacheDirectory ?? thumbnailCacheFolder()
         let archive = try Archive(url: sourceURL, accessMode: .read)
 
         let entries = archive.filter { entry in
             let path = entry.path.lowercased()
-            return path.hasSuffix(".png") || path.hasSuffix(".jpg") || path.hasSuffix(".jpeg")
+            return entry.type == .file && entry.uncompressedSize <= 25 * 1024 * 1024
+                && [".png", ".jpg", ".jpeg", ".webp"].contains { path.hasSuffix($0) }
         }
         let entry = entries.sorted { lhs, rhs in
             thumbnailRank(lhs.path) < thumbnailRank(rhs.path)
@@ -47,7 +49,7 @@ actor ThumbnailService {
         guard let entry else { return nil }
 
         let entryExtension = URL(fileURLWithPath: entry.path).pathExtension.lowercased()
-        let safeExtension = ["png", "jpg", "jpeg"].contains(entryExtension)
+        let safeExtension = ["png", "jpg", "jpeg", "webp"].contains(entryExtension)
             ? entryExtension : "png"
         let values = try? sourceURL.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
         let stamp = Int64(((values?.contentModificationDate?.timeIntervalSince1970 ?? 0) * 1000).rounded())
@@ -73,18 +75,13 @@ actor ThumbnailService {
 
     func copyCustomCover(from sourceURL: URL, projectID: String) async throws -> String {
         try await Task.detached(priority: .userInitiated) {
-            let folder = try Self.coverCacheFolder()
+            let folder = try Self.persistentCoverFolder()
             let fileExtension = sourceURL.pathExtension.isEmpty ? "png" : sourceURL.pathExtension
             let destination = folder
-                .appendingPathComponent(projectID)
+                .appendingPathComponent(projectID + "-" + UUID().uuidString)
                 .appendingPathExtension(fileExtension)
 
             let fileManager = FileManager.default
-            let existing = try fileManager.contentsOfDirectory(
-                at: folder,
-                includingPropertiesForKeys: nil
-            ).filter { $0.deletingPathExtension().lastPathComponent == projectID }
-            for file in existing { try? fileManager.removeItem(at: file) }
             try fileManager.copyItem(at: sourceURL, to: destination)
             return destination.path
         }.value
@@ -94,8 +91,12 @@ actor ThumbnailService {
         try cacheFolder(named: "Thumbnails")
     }
 
-    private nonisolated static func coverCacheFolder() throws -> URL {
-        try cacheFolder(named: "Covers")
+    nonisolated static func persistentCoverFolder() throws -> URL {
+        let folder = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                appropriateFor: nil, create: true)
+            .appendingPathComponent("lokrel/Covers", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
     }
 
     private nonisolated static func cacheFolder(named name: String) throws -> URL {

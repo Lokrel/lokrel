@@ -23,9 +23,10 @@ struct LokrelApp: App {
             do { try RoundThreeValidation.samples(URL(fileURLWithPath: CommandLine.arguments[index + 1])); exit(EXIT_SUCCESS) }
             catch { print("Sample validation failed: \(error)"); exit(EXIT_FAILURE) }
         }
-        if CommandLine.arguments.contains("--validate-refresh") {
+        let manuallyValidateRefresh = CommandLine.arguments.contains("--validate-scoped-refresh")
+        if manuallyValidateRefresh || CommandLine.arguments.contains("--validate-refresh") {
             Task { @MainActor in
-                do { try await RoundThreeValidation.refresh(); exit(EXIT_SUCCESS) }
+                do { try await RoundThreeValidation.refresh(usingNotifications: !manuallyValidateRefresh); exit(EXIT_SUCCESS) }
                 catch { print("Refresh validation failed: \(error)"); exit(EXIT_FAILURE) }
             }
             RunLoop.main.run()

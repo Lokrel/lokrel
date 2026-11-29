@@ -56,8 +56,8 @@ struct ContentView: View {
         .sheet(item: $appModel.informationProject) { project in
             ModelInformationDialog(projectID: project.id, appModel: appModel)
         }
-        .sheet(item: $appModel.folderCreationProject) { project in
-            NewFolderDialog(project: project, appModel: appModel)
+        .sheet(item: $appModel.folderCreationRequest) { request in
+            NewFolderDialog(parent: request.parent, appModel: appModel)
         }
         .sheet(item: $appModel.transferRequest) { request in
             TransferDialog(request: request, appModel: appModel)

@@ -1,5 +1,6 @@
 #if DEBUG
 import Foundation
+import SceneKit
 
 @MainActor
 enum RoundThreeValidation {
@@ -135,9 +136,13 @@ enum RoundThreeValidation {
         let changedFolder = root.appendingPathComponent("Folder0")
         try data.write(to: changedFolder.appendingPathComponent("New.3mf"))
         let updateStarted = Date()
-        let update = try LibraryScanner.scanSynchronously(rootURL: root, trackedProjects: tracked, scopePaths: [changedFolder.path])
+        let scope = [changedFolder.path]
+        let scopedTracked = try db.projects(libraryID: library.id, scopePaths: scope)
+        let update = try LibraryScanner.scanSynchronously(rootURL: root, trackedProjects: scopedTracked, scopePaths: scope)
         _ = try db.applyScan(update, rootURL: root)
+        let indexed = try db.projects(libraryID: library.id, scopePaths: scope)
         let updateTime = Date().timeIntervalSince(updateStarted)
+        try check(scopedTracked.count == 50 && indexed.count == 51, "Scoped queries must fetch only the changed folder")
         try check(update.parsedModelCount == 1 && update.projects.count == 51, "Single-folder benchmark must parse one new model")
         try check(try db.projects(libraryID: library.id).count == 3001 && before.count == 3060, "Benchmark must retain all 3000 models plus new file")
         print(String(format: "Incremental benchmark: 3000 models, full scan+index %.3fs; metadata inventory %.3fs; cached full scan+index %.3fs (0 parsed); one-folder update %.3fs (1 parsed, 51 projects visited)", fullTime, inventoryTime, cachedTime, updateTime))
@@ -156,10 +161,36 @@ enum RoundThreeValidation {
             print("Sample identity: \(project.sourceIdentity)")
             print("Sample \(project.name): \(project.embeddedSourceURL.isEmpty ? "No stable model page" : project.embeddedSourceURL)")
         }
+        for name in ["Space+capsule+pencil+case+D5x3", "零件1_1", "喷气火箭1111", "镂空草绳编织球"] {
+            guard let project = scan.projects.first(where: { $0.name == name }),
+                  let file = project.files.first(where: { $0.fileExtension == "3mf" }) else { continue }
+            let model = ModelFile(id: 0, path: file.path, filename: file.filename, fileExtension: file.fileExtension,
+                                  size: file.size, createdAt: file.createdAt, modifiedAt: file.modifiedAt)
+            let scene = try ModelPreviewService.makeScene(fileURL: model.url)
+            var meshes = 0
+            scene.rootNode.enumerateChildNodes { node, _ in
+                if node.geometry != nil { meshes += 1 }
+            }
+            try check(meshes > 0, "No white-model geometry in \(name)")
+            if name == "Space+capsule+pencil+case+D5x3" || name == "零件1_1" {
+                let details = try ThreeMFProjectDetails.read(model)
+                let plates = details.assets.filter { $0.category == .plates }
+                try check(!plates.isEmpty, "Missing print-plate pictures in \(name)")
+                try check(meshes > 1, "The multipart scene must have more than one mesh in \(name)")
+                try check(decodeHTMLEntitiesRepeatedly(details.metadata.description ?? "").contains("<img"),
+                          "Rich metadata must preserve inline image markup in \(name)")
+                guard let image = details.assets.first(where: { $0.category == .model && $0.isImage }) else {
+                    throw Failure(description: "Missing embedded project picture in \(name)")
+                }
+                try check(try ThreeMFProjectDetails.preview(image, in: model.url, maxPixels: 300) != nil,
+                          "Embedded project image must decode in \(name)")
+            }
+            print("3MF scene \(name): \(meshes) mesh instances")
+        }
         print("Read-only sample validation passed: \(scan.projects.count) projects")
     }
 
-    static func refresh() async throws {
+    static func refresh(usingNotifications: Bool = true) async throws {
         let fm = FileManager.default
         let workspace = fm.temporaryDirectory.appendingPathComponent("lokrel-refresh-\(UUID())").resolvingSymlinksInPath()
         let root = workspace.appendingPathComponent("Library")
@@ -172,16 +203,22 @@ enum RoundThreeValidation {
         try db.setNote("Survives offline", projectID: initial.id)
         let app = AppModel(databasePath: workspace.appendingPathComponent("index.sqlite").path)
         try await wait { !app.isRefreshing }
+        if !usingNotifications { app.disableNotificationsForValidation() }
+        func notifyIfNeeded() {
+            if !usingNotifications { app.refreshLibrary(scopes: [root.path]) }
+        }
         print("Refresh initial state: \(app.projects.count), \(app.refreshMessage)")
         app.selectProject(initial.id, extending: false)
         try UpgradeValidation.makeModel(root.appendingPathComponent("Second.3mf"), modelID: "67890")
+        notifyIfNeeded()
         do { try await wait { app.projects.count == 2 } } catch { throw Failure(description: "Notification add timed out: \(app.projects.count), \(app.refreshMessage)") }
         try check(app.selectedProjectIDs == [initial.id], "Automatic update must preserve selection")
         try check(app.projects.first { $0.id == initial.id }?.files.map(\.id) == initial.files.map(\.id), "Automatic update must preserve file row identities")
-        print("Refresh: actual filesystem notification detected new model")
+        print("Refresh detected new model")
         try fm.removeItem(at: root.appendingPathComponent("Second.3mf"))
+        notifyIfNeeded()
         try await wait { app.projects.count == 1 }
-        print("Refresh: actual filesystem notification detected removal")
+        print("Refresh detected removal")
         try await wait { !app.isRefreshing }
         let partial = root.appendingPathComponent("Partial.3mf")
         try Data("PK unfinished".utf8).write(to: partial)
@@ -190,12 +227,15 @@ enum RoundThreeValidation {
         try check(app.projects.count == 1 && app.refreshMessage.contains("unavailable"), "Incomplete archive must not become a model or remove existing projects")
         try fm.removeItem(at: partial)
         try UpgradeValidation.makeModel(partial, modelID: "34567")
+        notifyIfNeeded()
         try await wait { app.projects.count == 2 }
         try fm.removeItem(at: partial)
+        notifyIfNeeded()
         try await wait { app.projects.count == 1 }
         // Replacing an existing file must refresh its source without losing its project metadata.
         try fm.removeItem(at: root.appendingPathComponent("First.3mf"))
         try UpgradeValidation.makeModel(root.appendingPathComponent("First.3mf"), modelID: "54321")
+        notifyIfNeeded()
         try await wait { app.projects.first?.embeddedSourceURL == "https://makerworld.com/en/models/54321" }
         try check(app.projects[0].id == initial.id && app.projects[0].note == "Survives offline", "Model replacement must retain user metadata")
         try await wait { !app.isRefreshing }
@@ -208,12 +248,102 @@ enum RoundThreeValidation {
         app.refreshLibrary()
         try await wait { !app.isRefreshing }
         try check(app.refreshMessage == "Up to date", "Reconnect must reconcile without losing metadata")
+        guard usingNotifications else {
+            try await validateDropHandlers(app: app, workspace: workspace, root: root)
+            try await validateFolderControls(app: app, root: root)
+            try await validateExternalRecovery(workspace: workspace)
+            print("Scoped refresh validation passed: add/remove, replacement, offline recovery, file-drop copy, project-drop move, folder controls, external project recovery")
+            return
+        }
         app.disableNotificationsForValidation()
         app.selectedSection = .folder(root.path)
         try UpgradeValidation.makeModel(root.appendingPathComponent("Polling.3mf"), modelID: "87654")
         try await wait(attempts: 200) { app.projects.count == 2 }
         print("Refresh: periodic check detected new file with filesystem notifications disabled")
         print("Refresh validation passed: notification, incremental add/remove, incomplete archive deferral, model replacement, selection, offline preservation, reconnect")
+    }
+
+    private static func validateDropHandlers(app: AppModel, workspace: URL, root: URL) async throws {
+        let fm = FileManager.default
+        let external = workspace.appendingPathComponent("Drop.3mf")
+        let destination = root.appendingPathComponent("Destination")
+        try fm.createDirectory(at: destination, withIntermediateDirectories: false)
+        try UpgradeValidation.makeModel(external, modelID: "65432")
+        let fileProvider = NSItemProvider(object: external as NSURL)
+        try check(app.acceptDrop([fileProvider], destination: destination, allowInternalMove: false), "The browser must accept file drop providers")
+        try await wait { app.projects.contains { $0.name == "Drop" } }
+        let copied = destination.appendingPathComponent(external.lastPathComponent)
+        try check(fm.fileExists(atPath: external.path) && fm.fileExists(atPath: copied.path), "An external drop must copy and preserve the source")
+
+        guard let project = app.projects.first(where: { $0.name == "Drop" }) else {
+            throw Failure(description: "The copied drop project was not indexed")
+        }
+        let internalProvider = NSItemProvider()
+        internalProvider.registerDataRepresentation(forTypeIdentifier: ModelDragContent.pasteboardType, visibility: .all) { completion in
+            completion(Data(project.id.utf8), nil)
+            return nil
+        }
+        try check(app.acceptDrop([internalProvider], destination: root, allowInternalMove: true), "A folder must accept project drop providers")
+        try await wait { app.transferRequest != nil }
+        guard let request = app.transferRequest else { throw Failure(description: "The dropped project did not offer a move") }
+        try check(!request.copy && request.projects.map(\.id) == [project.id], "An internal drop must identify the original project")
+        let plans = try ProjectTransferService.plan(request: request, parent: root, selectedGroups: [])
+        app.performTransfer(plans, copy: false, parent: root)
+        try await wait { app.transferReport != nil }
+        try check(app.transferReport?.succeeded == 1, "The dropped project must move when confirmed")
+        try check(!fm.fileExists(atPath: copied.path) && fm.fileExists(atPath: root.appendingPathComponent(external.lastPathComponent).path),
+                  "The confirmed move must update both on-disk locations")
+    }
+
+    private static func validateFolderControls(app: AppModel, root: URL) async throws {
+        let parent = root.appendingPathComponent("Destination")
+        let child = parent.appendingPathComponent("Nested")
+        try app.createFolder(parent: parent, name: "Nested")
+        try check(app.directoryTree?.children.first { $0.path == parent.path }?.children.contains { $0.path == child.path } == true,
+                  "A newly created empty folder must appear immediately")
+        try UpgradeValidation.makeModel(child.appendingPathComponent("Nested.3mf"), modelID: "56789")
+        app.refreshLibrary(scopes: [parent.path])
+        try await wait { app.projects.contains { $0.name == "Nested" } }
+        let previous = app.includeSubfolders
+        defer { app.includeSubfolders = previous }
+        app.selectedSection = .folder(parent.path)
+        app.includeSubfolders = false
+        try check(app.filteredProjects.isEmpty, "Nested models must be hidden when subfolders are off")
+        app.includeSubfolders = true
+        try check(app.filteredProjects.map(\.name) == ["Nested"], "Turning on subfolders must immediately show nested models")
+    }
+
+    private static func validateExternalRecovery(workspace: URL) async throws {
+        let fm = FileManager.default
+        let root = workspace.appendingPathComponent("Recovery Library")
+        let external = workspace.appendingPathComponent("External Models")
+        for folder in [root, external] { try fm.createDirectory(at: folder, withIntermediateDirectories: false) }
+        let model = root.appendingPathComponent("Retained.3mf")
+        try UpgradeValidation.makeModel(model, modelID: "45678")
+        let databasePath = workspace.appendingPathComponent("recovery.sqlite").path
+        let db = try DatabaseStore(path: databasePath)
+        let library = try db.applyScan(LibraryScanner.scanSynchronously(rootURL: root), rootURL: root)
+        let project = try db.projects(libraryID: library.id)[0]
+        try db.setNote("Keep external metadata", projectID: project.id)
+        let request = TransferRequest(projects: [project], groups: [], copy: false)
+        let plans = try ProjectTransferService.plan(request: request, parent: external, selectedGroups: [])
+        let report = ProjectTransferService.execute(plans, copy: false, parent: external) {
+            try db.recordTransfer($0, copy: false, root: root)
+        }
+        try check(report.succeeded == 1, "Fixture must move the model outside the library")
+        let offline = workspace.appendingPathComponent("Offline Models")
+        try fm.moveItem(at: external, to: offline)
+        let offlineApp = AppModel(databasePath: databasePath)
+        try await wait { !offlineApp.isRefreshing }
+        try check(offlineApp.projects.isEmpty, "A missing external model must be hidden")
+        offlineApp.disableNotificationsForValidation()
+
+        try fm.moveItem(at: offline, to: external)
+        let reopened = AppModel(databasePath: databasePath)
+        try await wait { !reopened.isRefreshing }
+        reopened.disableNotificationsForValidation()
+        try check(reopened.projects.first?.id == project.id && reopened.projects.first?.note == "Keep external metadata",
+                  "Reopening the library must restore an external model and its metadata when the file is back")
     }
 
     static func nasRefresh(parent: URL) async throws {

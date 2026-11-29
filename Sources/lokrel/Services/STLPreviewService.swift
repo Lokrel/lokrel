@@ -1,15 +1,28 @@
 import AppKit
 import Foundation
+import Metal
 import ModelIO
 import SceneKit
 import SceneKit.ModelIO
 
 enum ModelPreviewService {
     static func makeScene(fileURL: URL) throws -> SCNScene {
-        if fileURL.pathExtension.lowercased() == "obj" {
-            return try makeOBJScene(fileURL: fileURL)
+        switch fileURL.pathExtension.lowercased() {
+        case "3mf":
+            let node = try ThreeMFGeometry.modelNode(fileURL: fileURL, material: whiteMaterial())
+            return try fittedScene(for: node)
+        case "obj": return try makeOBJScene(fileURL: fileURL)
+        case "stl": return try makeSTLScene(fileURL: fileURL)
+        default: throw ModelPreviewError.unsupportedFile
         }
-        return try makeSTLScene(fileURL: fileURL)
+    }
+
+    private static func whiteMaterial() -> SCNMaterial {
+        let material = SCNMaterial()
+        material.lightingModel = .blinn
+        material.diffuse.contents = NSColor(calibratedWhite: 0.83, alpha: 1)
+        material.isDoubleSided = true
+        return material
     }
 
     private static func makeSTLScene(fileURL: URL) throws -> SCNScene {
@@ -28,13 +41,7 @@ enum ModelPreviewService {
         )
 
         let geometry = SCNGeometry(sources: [vertexSource, normalSource], elements: [element])
-        let material = SCNMaterial()
-        material.lightingModel = .physicallyBased
-        material.diffuse.contents = NSColor(calibratedRed: 0.18, green: 0.58, blue: 0.72, alpha: 1)
-        material.roughness.contents = 0.72
-        material.metalness.contents = 0.02
-        material.isDoubleSided = true
-        geometry.materials = [material]
+        geometry.materials = [whiteMaterial()]
 
         let modelNode = SCNNode(geometry: geometry)
         modelNode.name = "model"
@@ -42,6 +49,42 @@ enum ModelPreviewService {
     }
 
     private static func makeOBJScene(fileURL: URL) throws -> SCNScene {
+        if let imported = try? importedOBJScene(fileURL: fileURL) { return imported }
+        let content = String(decoding: try Data(contentsOf: fileURL, options: .mappedIfSafe), as: UTF8.self)
+        var vertices: [SIMD3<Float>] = []
+        var indices: [UInt32] = []
+        for rawLine in content.split(whereSeparator: \.isNewline) {
+            let line = rawLine.prefix(while: { $0 != "#" })
+            let fields = line.split(whereSeparator: \.isWhitespace)
+            switch fields.first {
+            case "v":
+                guard fields.count >= 4, let x = Float(fields[1]), let y = Float(fields[2]), let z = Float(fields[3]),
+                      x.isFinite, y.isFinite, z.isFinite else { throw ModelPreviewError.invalidFile }
+                vertices.append(SIMD3(x, y, z))
+            case "f":
+                let face = try fields.dropFirst().map { field -> UInt32 in
+                    guard let index = Int(field.prefix(while: { $0 != "/" })), index != 0 else {
+                        throw ModelPreviewError.invalidFile
+                    }
+                    let resolved = index > 0 ? index - 1 : vertices.count + index
+                    guard resolved >= 0, let vertex = UInt32(exactly: resolved) else { throw ModelPreviewError.invalidFile }
+                    return vertex
+                }
+                guard face.count >= 3 else { throw ModelPreviewError.invalidFile }
+                for index in 1..<(face.count - 1) {
+                    indices.append(face[0])
+                    indices.append(face[index])
+                    indices.append(face[index + 1])
+                }
+            default: break
+            }
+        }
+        guard !vertices.isEmpty, !indices.isEmpty else { throw ModelPreviewError.invalidFile }
+        let geometry = try triangleGeometry(vertices: vertices, indices: indices, material: whiteMaterial())
+        return try fittedScene(for: SCNNode(geometry: geometry))
+    }
+
+    private static func importedOBJScene(fileURL: URL) throws -> SCNScene {
         guard MDLAsset.canImportFileExtension("obj") else { throw ModelPreviewError.unsupportedFile }
         let asset = MDLAsset(url: fileURL)
         guard asset.count > 0 else { throw ModelPreviewError.invalidFile }
@@ -52,11 +95,52 @@ enum ModelPreviewService {
             child.removeFromParentNode()
             modelNode.addChildNode(child)
         }
+        let material = whiteMaterial()
+        var meshes = 0
+        modelNode.enumerateChildNodes { node, _ in
+            guard let geometry = node.geometry, !geometry.elements.isEmpty else { return }
+            meshes += 1
+            geometry.materials = Array(repeating: material, count: geometry.elements.count)
+        }
+        guard meshes > 0 else { throw ModelPreviewError.invalidFile }
+        return try fittedScene(for: modelNode)
+    }
+
+    static func triangleGeometry(vertices: [SIMD3<Float>], indices: [UInt32], material: SCNMaterial) throws -> SCNGeometry {
+        var normals = [SIMD3<Float>](repeating: .zero, count: vertices.count)
+        for index in stride(from: 0, to: indices.count, by: 3) {
+            let a = Int(indices[index])
+            let b = Int(indices[index + 1])
+            let c = Int(indices[index + 2])
+            guard a < vertices.count, b < vertices.count, c < vertices.count else {
+                throw ModelPreviewError.invalidFile
+            }
+            let normal = simd_cross(vertices[b] - vertices[a], vertices[c] - vertices[a])
+            normals[a] += normal
+            normals[b] += normal
+            normals[c] += normal
+        }
+        let points = SCNGeometrySource(vertices: vertices.map { SCNVector3($0) })
+        let directions = SCNGeometrySource(normals: normals.map {
+            SCNVector3(simd_length_squared($0) > 0 ? simd_normalize($0) : SIMD3<Float>(0, 0, 1))
+        })
+        let element = indices.withUnsafeBufferPointer {
+            SCNGeometryElement(data: Data(buffer: $0), primitiveType: .triangles,
+                               primitiveCount: $0.count / 3, bytesPerIndex: MemoryLayout<UInt32>.size)
+        }
+        let geometry = SCNGeometry(sources: [points, directions], elements: [element])
+        geometry.materials = [material]
+        return geometry
+    }
+
+    private static func fittedScene(for modelNode: SCNNode) throws -> SCNScene {
+        modelNode.name = "model"
         let bounds = modelNode.boundingBox
         let minimum = bounds.min
         let maximum = bounds.max
         guard minimum.x.isFinite, minimum.y.isFinite, minimum.z.isFinite,
-              maximum.x.isFinite, maximum.y.isFinite, maximum.z.isFinite else {
+              maximum.x.isFinite, maximum.y.isFinite, maximum.z.isFinite,
+              maximum.x > minimum.x || maximum.y > minimum.y || maximum.z > minimum.z else {
             throw ModelPreviewError.invalidFile
         }
         return preparedScene(modelNode: modelNode, minimum: minimum, maximum: maximum)
@@ -127,29 +211,16 @@ enum ModelPreviewService {
         return scene
     }
 
-    static func cachedThumbnail(fileURL: URL, projectID: String) throws -> String {
+    static func cachedThumbnail(fileURL: URL, projectID: String, cacheDirectory: URL? = nil) throws -> String {
         let values = try? fileURL.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
-        let stamp = Int(values?.contentModificationDate?.timeIntervalSince1970 ?? 0)
+        let stamp = Int(((values?.contentModificationDate?.timeIntervalSince1970 ?? 0) * 1000).rounded())
         let size = values?.fileSize ?? 0
-        let folder = try thumbnailFolder()
-        let destination = folder.appendingPathComponent("\(projectID)-\(stamp)-\(size).png")
+        let folder = try cacheDirectory ?? thumbnailFolder()
+        let destination = folder.appendingPathComponent("\(projectID)-white-v2-\(fileURL.pathExtension.lowercased())-\(stamp)-\(size).png")
         if FileManager.default.fileExists(atPath: destination.path) { return destination.path }
 
         let scene = try makeScene(fileURL: fileURL)
-        let renderer = SCNRenderer(device: nil, options: nil)
-        renderer.scene = scene
-        renderer.pointOfView = scene.rootNode.childNode(withName: "camera", recursively: true)
-        let image = renderer.snapshot(
-            atTime: 0,
-            with: CGSize(width: 512, height: 384),
-            antialiasingMode: .multisampling4X
-        )
-        guard let tiff = image.tiffRepresentation,
-              let bitmap = NSBitmapImageRep(data: tiff),
-              let png = bitmap.representation(using: .png, properties: [:]) else {
-            throw ModelPreviewError.couldNotRender
-        }
-
+        let png = try metalSnapshot(for: scene) ?? MeshThumbnailRenderer.png(for: scene, width: 512, height: 384)
         let oldFiles = try FileManager.default.contentsOfDirectory(
             at: folder,
             includingPropertiesForKeys: nil
@@ -157,6 +228,16 @@ enum ModelPreviewService {
         for oldFile in oldFiles { try? FileManager.default.removeItem(at: oldFile) }
         try png.write(to: destination, options: .atomic)
         return destination.path
+    }
+
+    private static func metalSnapshot(for scene: SCNScene) -> Data? {
+        guard let device = MTLCreateSystemDefaultDevice() else { return nil }
+        let renderer = SCNRenderer(device: device, options: nil)
+        renderer.scene = scene
+        renderer.pointOfView = scene.rootNode.childNode(withName: "camera", recursively: true)
+        let image = renderer.snapshot(atTime: 0, with: CGSize(width: 512, height: 384), antialiasingMode: .multisampling4X)
+        guard let tiff = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff) else { return nil }
+        return bitmap.representation(using: .png, properties: [:])
     }
 
     private static func parse(data: Data) throws -> STLMesh {
@@ -293,7 +374,7 @@ private struct Bounds {
     }
 }
 
-private enum ModelPreviewError: LocalizedError {
+enum ModelPreviewError: LocalizedError {
     case invalidFile
     case tooManyTriangles
     case couldNotRender

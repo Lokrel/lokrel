@@ -26,16 +26,17 @@ actor ThreeMFMetadataService {
         }
     }
 
-    nonisolated static func extract(fileURL: URL) throws -> ExtractedModelMetadata {
-        try extractMetadata(fileURL: fileURL)
+    nonisolated static func extract(fileURL: URL, preservingRichText: Bool = false) throws -> ExtractedModelMetadata {
+        try extractMetadata(fileURL: fileURL, preservingRichText: preservingRichText)
     }
 }
 
-private func extractMetadata(fileURL: URL) throws -> ExtractedModelMetadata {
+private func extractMetadata(fileURL: URL, preservingRichText: Bool) throws -> ExtractedModelMetadata {
     let archive = try Archive(url: fileURL, accessMode: .read)
+    let modelPath = ThreeMFGeometry.rootModelPath(in: archive)?.lowercased()
     let interestingEntries = archive.filter { entry in
         let path = entry.path.lowercased()
-        return path == "3d/3dmodel.model"
+        return path == modelPath
             || path == "metadata/model_settings.config"
             || path.hasSuffix("/core.xml")
             || path == "docprops/core.xml"
@@ -45,7 +46,7 @@ private func extractMetadata(fileURL: URL) throws -> ExtractedModelMetadata {
     for entry in interestingEntries {
         var data = Data()
         _ = try archive.extract(entry) { data.append($0) }
-        let parserDelegate = MetadataXMLParserDelegate()
+        let parserDelegate = MetadataXMLParserDelegate(preservingRichText: preservingRichText)
         let parser = XMLParser(data: data)
         parser.delegate = parserDelegate
         parser.shouldProcessNamespaces = false
@@ -77,7 +78,12 @@ private final class MetadataXMLParserDelegate: NSObject, XMLParserDelegate {
         "cp:keywords", "cp:lastmodifiedby", "dcterms:created", "dcterms:modified"
     ]
 
+    private let preservingRichText: Bool
     private(set) var entries: [MetadataEntry] = []
+
+    init(preservingRichText: Bool) {
+        self.preservingRichText = preservingRichText
+    }
     private var activeName: String?
     private var activeValue = ""
 
@@ -126,7 +132,10 @@ private final class MetadataXMLParserDelegate: NSObject, XMLParserDelegate {
 
     private func append(name: String, value: String) {
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedValue = sanitizedMetadataText(value)
+        let richTextFields = ["description", "dc:description", "profiledescription"]
+        let trimmedValue = preservingRichText && richTextFields.contains(trimmedName.lowercased())
+            ? value.trimmingCharacters(in: .whitespacesAndNewlines)
+            : sanitizedMetadataText(value)
         guard !trimmedName.isEmpty, !trimmedValue.isEmpty else { return }
         entries.append(MetadataEntry(name: trimmedName, value: trimmedValue))
     }

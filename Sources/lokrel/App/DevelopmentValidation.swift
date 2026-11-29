@@ -7,6 +7,7 @@ enum DevelopmentValidation {
         try UpgradeValidation.run()
         try RoundTwoValidation.run()
         try RoundThreeValidation.run()
+        try validateScopedMovesAndImport()
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("lokrelValidation-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -134,14 +135,16 @@ enum DevelopmentValidation {
 
         let thumbnailPath = try ThumbnailService.extractEmbeddedThumbnail(
             sourceURL: threeMFURL,
-            projectID: project.id
+            projectID: project.id,
+            cacheDirectory: root
         )
         try require(thumbnailPath != nil, "Expected an embedded 3MF thumbnail")
         if let thumbnailPath { try? FileManager.default.removeItem(atPath: thumbnailPath) }
 
         let stlThumbnailPath = try ModelPreviewService.cachedThumbnail(
             fileURL: previewSTL,
-            projectID: UUID().uuidString
+            projectID: UUID().uuidString,
+            cacheDirectory: root
         )
         try require(
             FileManager.default.fileExists(atPath: stlThumbnailPath),
@@ -151,13 +154,74 @@ enum DevelopmentValidation {
 
         let objThumbnailPath = try ModelPreviewService.cachedThumbnail(
             fileURL: previewOBJ,
-            projectID: UUID().uuidString
+            projectID: UUID().uuidString,
+            cacheDirectory: root
         )
         try require(
             FileManager.default.fileExists(atPath: objThumbnailPath),
             "Expected a rendered OBJ thumbnail"
         )
         try? FileManager.default.removeItem(atPath: objThumbnailPath)
+    }
+
+    private static func validateScopedMovesAndImport() throws {
+        let fm = FileManager.default
+        let workspace = fm.temporaryDirectory.appendingPathComponent("lokrel-next-validation-" + UUID().uuidString)
+        let root = workspace.appendingPathComponent("Library").resolvingSymlinksInPath()
+        let source = root.appendingPathComponent("Source")
+        let destination = root.appendingPathComponent("Destination")
+        let sibling = root.appendingPathComponent("Destination Backup")
+        for directory in [source, destination, sibling] {
+            try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+        defer { try? fm.removeItem(at: workspace) }
+        try sampleASCIISTL().write(to: source.appendingPathComponent("Model.stl"), atomically: true, encoding: .utf8)
+        try sampleOBJ().write(to: source.appendingPathComponent("Model.obj"), atomically: true, encoding: .utf8)
+        let cover = source.appendingPathComponent("Model.png")
+        try Data([1, 2, 3]).write(to: cover)
+        try sampleASCIISTL().write(to: sibling.appendingPathComponent("Other.stl"), atomically: true, encoding: .utf8)
+        let db = try DatabaseStore(path: workspace.appendingPathComponent("index.sqlite").path)
+        let library = try db.applyScan(LibraryScanner.scanSynchronously(rootURL: root), rootURL: root)
+        let original = try db.projects(libraryID: library.id, scopePaths: [source.path])[0]
+        try db.setNote("Retain after move", projectID: original.id)
+        try db.setCoverOverride(path: cover.path, projectID: original.id)
+        let moved = destination.appendingPathComponent("Nested")
+        try fm.moveItem(at: source, to: moved)
+        let scope = [source.path, destination.path]
+        let update = try LibraryScanner.scanSynchronously(rootURL: root, scopePaths: scope)
+        _ = try db.applyScan(update, rootURL: root)
+        let result = try db.projects(libraryID: library.id, scopePaths: scope)
+        try require(result.count == 1 && result.first?.id == original.id && result.first?.note == "Retain after move", "External move must retain the grouped project identity")
+        try require(result.first?.coverOverridePath == moved.appendingPathComponent("Model.png").path, "External move must relocate the old associated cover")
+        let libraryProjects = try db.projects(libraryID: library.id)
+        try require(libraryProjects.count == 2, "Scoped update must preserve adjacent folders")
+
+        let external = workspace.appendingPathComponent("External")
+        try fm.createDirectory(at: external.appendingPathComponent("textures"), withIntermediateDirectories: true)
+        let obj = external.appendingPathComponent("Imported.obj")
+        try ("mtllib imported.mtl\n" + sampleOBJ()).write(to: obj, atomically: true, encoding: .utf8)
+        try "newmtl material\nmap_Kd textures/diffuse map.png\n".write(to: external.appendingPathComponent("imported.mtl"), atomically: true, encoding: .utf8)
+        try Data([1, 2, 3]).write(to: external.appendingPathComponent("textures/diffuse map.png"))
+        let first = ModelImportService.copy([obj], to: destination)
+        try require(first.copied == 1 && first.failures.isEmpty, "OBJ import must copy referenced materials and textures")
+        try require(fm.fileExists(atPath: destination.appendingPathComponent("textures/diffuse map.png").path), "OBJ import must retain the relative texture path")
+        let second = ModelImportService.copy([obj], to: destination)
+        try require(second.copied == 1 && second.renamed == 1, "Repeat OBJ import must keep both copies")
+        let duplicateFolder = destination.appendingPathComponent("Imported (2)")
+        try require(fm.fileExists(atPath: duplicateFolder.appendingPathComponent("imported.mtl").path), "OBJ rename must retain material references")
+        _ = try db.applyScan(LibraryScanner.scanSynchronously(rootURL: root), rootURL: root)
+        guard let imported = try db.projects(libraryID: library.id).first(where: { $0.name == "Imported" }) else {
+            throw ValidationError.failed("Imported OBJ is missing from the database")
+        }
+        let request = TransferRequest(projects: [imported], groups: [], copy: false, destination: sibling)
+        let plans = try ProjectTransferService.plan(request: request, parent: sibling, selectedGroups: [])
+        let report = ProjectTransferService.execute(plans, copy: false, parent: sibling) { plan in
+            try db.recordTransfer(plan, copy: false, root: root)
+        }
+        try require(report.succeeded == 1 && fm.fileExists(atPath: sibling.appendingPathComponent("textures/diffuse map.png").path),
+                    "Moving an OBJ project must bring its referenced assets")
+        try require(fm.fileExists(atPath: destination.appendingPathComponent("textures/diffuse map.png").path),
+                    "Moving an OBJ must preserve shared source textures")
     }
 
     static func benchmark(projectCount: Int) throws {

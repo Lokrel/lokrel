@@ -19,8 +19,11 @@ enum LocalizationValidation {
         let userText = "My 模型 100% / %@"
         try check(L10n.format("Sort by %@", userText).contains(userText), "Dynamic content must remain literal")
         var languageKeys: [Set<String>] = []
+        let bundle = L10n.bundle
+        let resources = bundle.resourceURL ?? bundle.bundleURL
         for language in ["en", "zh-Hans"] {
-            let folder = L10n.bundle.bundleURL.appendingPathComponent(language + ".lproj")
+            let localization = bundle.localizations.first { $0.caseInsensitiveCompare(language) == .orderedSame } ?? language
+            let folder = resources.appendingPathComponent(localization + ".lproj")
             let strings = try PropertyListSerialization.propertyList(from: Data(contentsOf: folder.appendingPathComponent("Localizable.strings")), format: nil) as! [String: String]
             let plurals = try PropertyListSerialization.propertyList(from: Data(contentsOf: folder.appendingPathComponent("Localizable.stringsdict")), format: nil) as! [String: Any]
             languageKeys.append(Set(strings.keys).union(plurals.keys))

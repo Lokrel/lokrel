@@ -53,7 +53,7 @@ func isUsefulSourceURL(_ value: String) -> Bool {
     return !imageExtensions.contains(url.pathExtension.lowercased())
 }
 
-private func decodeHTMLEntitiesRepeatedly(_ value: String) -> String {
+func decodeHTMLEntitiesRepeatedly(_ value: String) -> String {
     var current = value
     for _ in 0..<4 {
         let decoded = decodeHTMLEntitiesOnce(current)

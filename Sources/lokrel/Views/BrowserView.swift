@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct BrowserView: View {
     @ObservedObject var appModel: AppModel
@@ -32,6 +33,18 @@ struct BrowserView: View {
             } else {
                 ProjectListView(appModel: appModel)
             }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+            Color.clear.contentShape(Rectangle()).contextMenu {
+                if let parent = appModel.currentFolderURL {
+                    Button(L10n.text("New Folder…")) { appModel.folderCreationRequest = FolderCreationRequest(parent: parent) }
+                }
+            }
+        }
+        .onDrop(of: [UTType.fileURL.identifier, ModelDragContent.pasteboardType], isTargeted: nil) { providers in
+            guard let parent = appModel.currentFolderURL else { return false }
+            return appModel.acceptDrop(providers, destination: parent, allowInternalMove: false)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
@@ -328,7 +341,7 @@ struct ProjectContextMenu: View {
         Button(L10n.text("Show in Finder")) { appModel.revealInFinder(project) }
         Button(L10n.text("File Information…")) { appModel.informationProject = project }
         Divider()
-        Button(L10n.text("New Folder…")) { appModel.folderCreationProject = project }
+        Button(L10n.text("New Folder…")) { appModel.folderCreationRequest = FolderCreationRequest(parent: project.directoryURL) }
             .disabled(appModel.isScanning || appModel.isTransferring)
         destinationMenu(copy: false)
         destinationMenu(copy: true)

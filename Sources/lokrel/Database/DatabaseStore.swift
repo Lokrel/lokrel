@@ -76,10 +76,49 @@ final class DatabaseStore: @unchecked Sendable {
                 throw DatabaseError(message: L10n.text("Could not create library"))
             }
 
-            let existingRows = try Row.fetchAll(db, sql: "SELECT * FROM modelProject WHERE libraryID = ?", arguments: [libraryID])
+            let scope = Self.projectScope(result.scopePaths)
+            let existingRows = try Row.fetchAll(db, sql: """
+                SELECT p.id, p.groupKey, p.name, p.directoryPath, p.coverOverridePath, p.missing,
+                       p.embeddedSourceURL, p.sourceSignature, p.sourceIdentity
+                FROM modelProject p WHERE p.libraryID = ? \(scope.sql)
+                """, arguments: [libraryID] + scope.arguments)
             let existingByGroup = Dictionary(uniqueKeysWithValues: existingRows.map { (($0["groupKey"] as String), $0) })
-            let fileRows = try Row.fetchAll(db, sql: "SELECT f.* FROM modelFile f JOIN modelProject p ON p.id = f.projectID WHERE p.libraryID = ?", arguments: [libraryID])
+            let fileRows = try Row.fetchAll(db, sql: """
+                SELECT f.* FROM modelFile f JOIN modelProject p ON p.id = f.projectID WHERE p.libraryID = ? \(scope.sql)
+                """, arguments: [libraryID] + scope.arguments)
             let filesByProject = Dictionary(grouping: fileRows) { $0["projectID"] as String }
+            let currentGroups = Set(result.projects.map(\.groupKey))
+            let vanished = existingRows.filter {
+                !($0["missing"] as Bool) && !currentGroups.contains($0["groupKey"] as String)
+                    && !result.deferredGroups.contains($0["groupKey"] as String)
+            }
+            let added = result.projects.filter { existingByGroup[$0.groupKey] == nil }
+            var matchesByGroup: [String: Row] = [:]
+            if !vanished.isEmpty && !added.isEmpty {
+                let previousMoves = Dictionary(grouping: vanished.compactMap { row -> ([MoveStamp], Row)? in
+                    let files = (filesByProject[row["id"] as String] ?? []).filter {
+                        LibraryScanner.isModelExtension($0["extension"])
+                    }
+                    let stamps = files.compactMap { file in
+                        MoveStamp(extension: file["extension"], size: file["size"], created: file["createdAt"], modified: file["modifiedAt"])
+                    }
+                    guard !stamps.isEmpty, stamps.count == files.count else { return nil }
+                    return (stamps.sorted(), row)
+                }, by: { $0.0 })
+                let newMoves = Dictionary(grouping: result.projects.compactMap { project -> ([MoveStamp], String)? in
+                    let files = project.files.filter { LibraryScanner.isModelExtension($0.fileExtension) }
+                    let stamps = files.compactMap {
+                        MoveStamp(extension: $0.fileExtension, size: $0.size, created: $0.createdAt, modified: $0.modifiedAt)
+                    }
+                    guard !stamps.isEmpty, stamps.count == files.count else { return nil }
+                    return (stamps.sorted(), project.groupKey)
+                }, by: { $0.0 })
+                for (stamp, matches) in previousMoves where matches.count == 1 {
+                    if let candidates = newMoves[stamp], candidates.count == 1, let group = candidates.first?.1 {
+                        matchesByGroup[group] = matches.first?.1
+                    }
+                }
+            }
             var seenIDs: Set<String> = []
 
             var lastProgress = Date.distantPast
@@ -88,7 +127,8 @@ final class DatabaseStore: @unchecked Sendable {
                     progress(ScanProgress(stage: .saving, completed: index, total: result.projects.count, filename: scannedProject.name))
                     lastProgress = Date()
                 }
-                let previous = existingByGroup[scannedProject.groupKey]
+                let move = matchesByGroup[scannedProject.groupKey]
+                let previous = existingByGroup[scannedProject.groupKey] ?? move
                 let projectID = (previous?["id"] as String?) ?? UUID().uuidString
                 seenIDs.insert(projectID)
                 let oldFiles = filesByProject[projectID] ?? []
@@ -103,6 +143,19 @@ final class DatabaseStore: @unchecked Sendable {
                    (previous["embeddedSourceURL"] as String?) == scannedProject.embeddedSourceURL,
                    (previous["sourceSignature"] as String) == scannedProject.sourceSignature,
                    (previous["sourceIdentity"] as String) == scannedProject.sourceIdentity { continue }
+                if let move, let cover: String = move["coverOverridePath"],
+                   let oldCover = oldFiles.first(where: { ($0["path"] as String) == cover }) {
+                    let modified: Date? = oldCover["modifiedAt"]
+                    let candidates = scannedProject.files.filter {
+                        $0.fileExtension == (oldCover["extension"] as String)
+                            && $0.size == (oldCover["size"] as Int64)
+                            && Self.sameFileDate($0.modifiedAt, modified)
+                    }
+                    if candidates.count == 1, let candidate = candidates.first {
+                        try db.execute(sql: "UPDATE modelProject SET coverOverridePath = ? WHERE id = ?",
+                                       arguments: [candidate.path, projectID])
+                    }
+                }
                 let currentPaths = Set(scannedProject.files.map(\.path))
                 for old in oldFiles where !currentPaths.contains(old["path"] as String) {
                     try db.execute(sql: "DELETE FROM modelFile WHERE id = ?", arguments: [old["id"] as Int64])
@@ -192,34 +245,74 @@ final class DatabaseStore: @unchecked Sendable {
         return try projects(libraryID: libraryID, includeMissing: true)
     }
 
-    func projects(libraryID: Int64, includeMissing: Bool = false) throws -> [ModelProject] {
-        try databaseQueue.read { db in
+    private static func sameFileDate(_ lhs: Date?, _ rhs: Date?) -> Bool {
+        if let lhs, let rhs { return abs(lhs.timeIntervalSince(rhs)) < 0.001 }
+        return lhs == nil && rhs == nil
+    }
+
+    private struct MoveStamp: Hashable, Comparable {
+        let fileExtension: String
+        let size: Int64
+        let created: Int64
+        let modified: Int64
+
+        static func < (lhs: Self, rhs: Self) -> Bool {
+            (lhs.fileExtension, lhs.size, lhs.created, lhs.modified) < (rhs.fileExtension, rhs.size, rhs.created, rhs.modified)
+        }
+
+        init?(extension fileExtension: String, size: Int64, created: Date?, modified: Date?) {
+            guard LibraryScanner.isModelExtension(fileExtension), size > 0,
+                  let created, let modified else { return nil }
+            self.fileExtension = fileExtension
+            self.size = size
+            self.created = Int64((created.timeIntervalSince1970 * 1000).rounded())
+            self.modified = Int64((modified.timeIntervalSince1970 * 1000).rounded())
+        }
+    }
+
+    static func normalizedScope(_ paths: [String]?) -> [String]? {
+        // A large batch is cheaper to reconcile as one library-wide scan.
+        guard let paths, paths.count <= 128, !paths.contains("/") else { return nil }
+        return paths
+    }
+
+    private static func projectScope(_ paths: [String]?) -> (sql: String, arguments: StatementArguments) {
+        guard let paths else { return ("", []) }
+        guard !paths.isEmpty else { return ("AND 0", []) }
+        let clause = "(p.directoryPath = ? OR (p.directoryPath >= ? AND p.directoryPath < ?))"
+        let arguments = StatementArguments(paths.flatMap { [$0, $0 + "/", $0 + "0"] })
+        return ("AND (" + paths.map { _ in clause }.joined(separator: " OR ") + ")", arguments)
+    }
+
+    func projects(libraryID: Int64, includeMissing: Bool = false, scopePaths: [String]? = nil) throws -> [ModelProject] {
+        let scope = Self.projectScope(scopePaths)
+        return try databaseQueue.read { db in
             let projectRows = try Row.fetchAll(db, sql: """
                 SELECT id, name, directoryPath, createdAt, modifiedAt, importedAt, size,
                        favorite, note, customName, author, sourceURL, license,
                        modelDescription, coverOverridePath, thumbnailPath, embeddedSourceURL, sourceSignature, sourceIdentity
-                FROM modelProject
-                WHERE libraryID = ? AND (missing = 0 OR ?)
+                FROM modelProject p
+                WHERE libraryID = ? AND (missing = 0 OR ?) \(scope.sql)
                 ORDER BY COALESCE(NULLIF(customName, ''), name) COLLATE NOCASE
-                """, arguments: [libraryID, includeMissing])
+                """, arguments: [libraryID, includeMissing] + scope.arguments)
 
             let fileRows = try Row.fetchAll(db, sql: """
                 SELECT f.id, f.projectID, f.path, f.filename, f.extension,
                        f.size, f.createdAt, f.modifiedAt
                 FROM modelFile f
                 JOIN modelProject p ON p.id = f.projectID
-                WHERE p.libraryID = ? AND (p.missing = 0 OR ?)
+                WHERE p.libraryID = ? AND (p.missing = 0 OR ?) \(scope.sql)
                 ORDER BY f.projectID, f.filename COLLATE NOCASE
-                """, arguments: [libraryID, includeMissing])
+                """, arguments: [libraryID, includeMissing] + scope.arguments)
 
             let tagRows = try Row.fetchAll(db, sql: """
                 SELECT mt.projectID, t.name
                 FROM modelTag mt
                 JOIN tag t ON t.id = mt.tagID
                 JOIN modelProject p ON p.id = mt.projectID
-                WHERE p.libraryID = ? AND p.missing = 0
+                WHERE p.libraryID = ? AND p.missing = 0 \(scope.sql)
                 ORDER BY t.sortOrder, t.id
-                """, arguments: [libraryID])
+                """, arguments: [libraryID] + scope.arguments)
 
             var filesByProject: [String: [ModelFile]] = [:]
             for row in fileRows {
@@ -688,6 +781,29 @@ final class DatabaseStore: @unchecked Sendable {
         migrator.registerMigration("v12_internalSourceIdentity") { db in
             try db.alter(table: "modelProject") { $0.add(column: "sourceIdentity", .text).notNull().defaults(to: "") }
             try db.execute(sql: "UPDATE modelProject SET embeddedSourceURL = NULL, sourceSignature = ''")
+        }
+        migrator.registerMigration("projectDirectoryIndex") { db in
+            try db.create(index: "modelProject_library_directory", on: "modelProject", columns: ["libraryID", "directoryPath"])
+            try db.execute(sql: """
+                UPDATE modelProject SET thumbnailPath = NULL WHERE id IN (
+                    SELECT projectID FROM modelFile WHERE extension = 'obj'
+                ) AND id NOT IN (
+                    SELECT projectID FROM modelFile WHERE extension = '3mf'
+                )
+                """)
+        }
+        migrator.registerMigration("persistUserCovers") { db in
+            guard let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first,
+                  let destination = try? ThumbnailService.persistentCoverFolder() else { return }
+            let prefix = cache.appendingPathComponent("lokrel/Covers").path + "/"
+            let covers = try String.fetchAll(db, sql: "SELECT DISTINCT coverOverridePath FROM modelProject WHERE coverOverridePath IS NOT NULL")
+            for cover in covers where cover.hasPrefix(prefix) {
+                let source = URL(fileURLWithPath: cover)
+                let target = destination.appendingPathComponent(UUID().uuidString + "-" + source.lastPathComponent)
+                guard (try? FileManager.default.copyItem(at: source, to: target)) != nil else { continue }
+                try db.execute(sql: "UPDATE modelProject SET coverOverridePath = ? WHERE coverOverridePath = ?",
+                               arguments: [target.path, cover])
+            }
         }
         try migrator.migrate(databaseQueue)
     }

@@ -28,16 +28,19 @@ func chooseDestination(_ current: URL, completion: @escaping (URL?) -> Void) {
     }
 }
 
+struct FolderCreationRequest: Identifiable {
+    let id = UUID()
+    let parent: URL
+}
+
 struct NewFolderDialog: View {
-    let project: ModelProject
     @ObservedObject var appModel: AppModel
     @State private var parent: URL
     @State private var name = ""
     @State private var error: String?
-    init(project: ModelProject, appModel: AppModel) {
-        self.project = project
+    init(parent: URL, appModel: AppModel) {
         self.appModel = appModel
-        _parent = State(initialValue: project.directoryURL)
+        _parent = State(initialValue: parent)
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -49,7 +52,7 @@ struct NewFolderDialog: View {
             if let error { Text(error).foregroundStyle(.red) }
             HStack {
                 Spacer()
-                Button(L10n.text("Cancel")) { appModel.folderCreationProject = nil }.keyboardShortcut(.cancelAction)
+                Button(L10n.text("Cancel")) { appModel.folderCreationRequest = nil }.keyboardShortcut(.cancelAction)
                 Button(L10n.text("Create Folder")) {
                     do { try appModel.createFolder(parent: parent, name: name) }
                     catch { self.error = error.localizedDescription }

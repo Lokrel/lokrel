@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct SidebarView: View {
     @ObservedObject var appModel: AppModel
@@ -238,6 +239,7 @@ private struct DirectoryRow: View {
     let node: DirectoryNode
     @ObservedObject var appModel: AppModel
     let isRoot: Bool
+    @State private var isDropTarget = false
 
     var body: some View {
         Button {
@@ -256,8 +258,14 @@ private struct DirectoryRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .listRowBackground(isSelected ? Color.accentColor.opacity(0.18) : Color.clear)
+        .listRowBackground((isSelected || isDropTarget) ? Color.accentColor.opacity(0.18) : Color.clear)
+        .onDrop(of: [ModelDragContent.pasteboardType, UTType.fileURL.identifier, UTType.utf8PlainText.identifier], isTargeted: $isDropTarget) { providers in
+            appModel.acceptDrop(providers, destination: URL(fileURLWithPath: node.path), allowInternalMove: true)
+        }
         .contextMenu {
+            Button(L10n.text("New Folder…")) {
+                appModel.folderCreationRequest = FolderCreationRequest(parent: URL(fileURLWithPath: node.path))
+            }
             Button(L10n.text("Show in Finder")) { appModel.revealDirectory(path: node.path) }
         }
     }

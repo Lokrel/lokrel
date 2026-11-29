@@ -1,6 +1,8 @@
 import AppKit
 
 struct ModelDragContent {
+    static let pasteboardType = "com.lokrel.project-identifiers"
+
     let projectIDs: [String]
     let files: [URL]
     let requiresFileChoice: Bool
@@ -24,6 +26,7 @@ struct ModelDragContent {
             return item
         }
         items.first?.setString(projectIDs.joined(separator: "\n"), forType: .string)
+        items.first?.setData(Data(projectIDs.joined(separator: "\n").utf8), forType: .init(Self.pasteboardType))
         return items
     }
 

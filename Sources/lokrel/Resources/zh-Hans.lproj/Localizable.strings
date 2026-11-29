@@ -261,3 +261,19 @@
 "Small Thumbnail" = "小缩略图";
 "%@: %@ / %@" = "%@：%@ / %@";
 "%@ · %@" = "%@ · %@";
+
+"Expand Source Groups" = "展开同源组";
+"Include Subfolders" = "包含子文件夹";
+"Copied %ld models to %@ · %ld name conflicts" = "已复制 %ld 个模型到 %@ · %ld 个同名冲突";
+"Some dropped file URLs could not be read." = "部分拖入文件的位置无法读取。";
+"Show Cover" = "查看封面";
+"View 3D" = "查看 3D";
+"Project Details" = "项目详情";
+"Open Original Page" = "打开原始页面";
+"Load Online Images" = "加载在线图片";
+"Model Pictures" = "模型图片";
+"Profile Pictures" = "打印配置图片";
+"Print Plates" = "打印盘";
+"Assembly Guide" = "装配指南";
+"Bill of Materials" = "物料清单";
+"Other Attachments" = "其他附件";

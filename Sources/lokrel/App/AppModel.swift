@@ -18,6 +18,12 @@ final class AppModel: ObservableObject {
     @Published var showAllModels = UserDefaults.standard.bool(forKey: "showAllModels") {
         didSet { UserDefaults.standard.set(showAllModels, forKey: "showAllModels"); rebuildBrowserItems() }
     }
+    @Published var includeSubfolders = UserDefaults.standard.bool(forKey: "includeSubfolders") {
+        didSet {
+            UserDefaults.standard.set(includeSubfolders, forKey: "includeSubfolders")
+            reconcileSelection()
+        }
+    }
     @Published var expandedProjectFiles: Set<String> = []
     @Published var previewFileID: Int64?
     @Published var dragHint: String?
@@ -37,7 +43,7 @@ final class AppModel: ObservableObject {
     @Published var focusedProjectID: String?
     @Published var previewProjectID: String?
     @Published var informationProject: ModelProject?
-    @Published var folderCreationProject: ModelProject?
+    @Published var folderCreationRequest: FolderCreationRequest?
     @Published var transferRequest: TransferRequest?
     @Published var transferReport: TransferReport?
     @Published var showOrganizationPrompt = false
@@ -165,7 +171,7 @@ final class AppModel: ObservableObject {
             case let .tag(name):
                 return hasTag(name, project: project)
             case let .folder(path):
-                return URL(fileURLWithPath: project.directoryPath).standardizedFileURL.path == path
+                return project.directoryPath == path || (includeSubfolders && project.directoryPath.hasPrefix(path + "/"))
             }
         }
 
@@ -524,7 +530,7 @@ final class AppModel: ObservableObject {
     }
 
     func useAssociatedImage(_ file: ModelFile, projectID: String) {
-        setCoverPath(file.path, projectID: projectID)
+        storeCustomCover(file.url, projectID: projectID)
     }
 
     func chooseCustomCover(projectID: String) {
@@ -535,12 +541,13 @@ final class AppModel: ObservableObject {
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let sourceURL = panel.url else { return }
 
+        storeCustomCover(sourceURL, projectID: projectID)
+    }
+
+    private func storeCustomCover(_ sourceURL: URL, projectID: String) {
         Task {
             do {
-                let path = try await thumbnailService.copyCustomCover(
-                    from: sourceURL,
-                    projectID: projectID
-                )
+                let path = try await thumbnailService.copyCustomCover(from: sourceURL, projectID: projectID)
                 setCoverPath(path, projectID: projectID)
             } catch { errorMessage = error.localizedDescription }
         }
@@ -551,12 +558,13 @@ final class AppModel: ObservableObject {
     }
 
     func ensureThumbnail(for project: ModelProject) {
-        guard project.displayCoverURL == nil, project.thumbnailPath == nil else { return }
+        guard project.displayCoverURL == nil else { return }
         Task {
             do {
                 guard let path = try await thumbnailService.previewThumbnail(for: project),
                       let database,
-                      let index = projects.firstIndex(where: { $0.id == project.id }) else { return }
+                      let index = projects.firstIndex(where: { $0.id == project.id }),
+                      projects[index].files == project.files else { return }
                 try database.setThumbnail(path: path, projectID: project.id)
                 projects[index].thumbnailPath = path
             } catch {
@@ -709,7 +717,7 @@ final class AppModel: ObservableObject {
         let root = URL(fileURLWithPath: library.rootPath)
         let generation = refreshGeneration
         let previous = inventory
-        let scopes = previous == nil ? nil : requestedScopes.map { LibraryInventory.scopes($0, root: root.path) }
+        let scopes = previous == nil ? nil : DatabaseStore.normalizedScope(requestedScopes.map { LibraryInventory.scopes($0, root: root.path) })
         isRefreshing = true
         refreshMessage = L10n.text("Checking for changes…")
         refreshTask = Task { [weak self] in
@@ -739,13 +747,15 @@ final class AppModel: ObservableObject {
                 let changedScopes: [String]?
                 if let old {
                     let changed = Set(old.keys).union(after.keys).filter { old[$0] != after[$0] }
-                    changedScopes = LibraryInventory.scopes(changed.map { path in
+                    changedScopes = DatabaseStore.normalizedScope(LibraryInventory.scopes(changed.map { path in
                         let stamp = after[path] ?? old[path]!
                         return stamp.directory ? path : URL(fileURLWithPath: path).deletingLastPathComponent().path
-                    }, root: root.path)
+                    }, root: root.path))
                 } else { changedScopes = nil }
                 self.refreshMessage = L10n.text("Updating models…")
-                let tracked = try await Task.detached(priority: .utility) { try database.projects(rootURL: root) }.value
+                let tracked = try await Task.detached(priority: .utility) {
+                    try database.projects(libraryID: library.id, includeMissing: changedScopes == nil, scopePaths: changedScopes)
+                }.value
                 let result = try await LibraryScanner.scan(rootURL: root, trackedProjects: tracked, scopePaths: changedScopes, deferUnreadableModels: true)
                 let final = try await Task.detached(priority: .utility) { try LibraryInventory.read(root: root, scopes: scopes) }.value
                 guard !Task.isCancelled, self.refreshGeneration == generation, !self.isTransferring else { return }
@@ -756,16 +766,19 @@ final class AppModel: ObservableObject {
                 }
                 let saved = try await Task.detached(priority: .utility) {
                     let location = try database.applyScan(result, rootURL: root)
-                    return (location, try database.projects(libraryID: location.id), try database.allTags(libraryID: location.id))
+                    return (location, try database.projects(libraryID: location.id, scopePaths: changedScopes))
                 }.value
                 guard !Task.isCancelled, self.refreshGeneration == generation else { return }
                 self.library = saved.0
-                self.tags = saved.2
+                var updatedProjects = saved.1
                 if let changedScopes {
+                    updatedProjects += self.projects.filter { project in
+                        !changedScopes.contains { project.directoryPath == $0 || project.directoryPath.hasPrefix($0 + "/") }
+                    }
                     self.scannedDirectoryPaths.removeAll { path in changedScopes.contains { path == $0 || path.hasPrefix($0 + "/") } }
                     self.scannedDirectoryPaths += result.directoryPaths
                 } else { self.scannedDirectoryPaths = result.directoryPaths }
-                if self.projects != saved.1 { self.projects = saved.1 }
+                if self.projects != updatedProjects { self.projects = updatedProjects }
                 else { self.rebuildBrowser() }
                 var merged = previous ?? [:]
                 if let scopes { merged = merged.filter { path, _ in !scopes.contains { path == $0 || path.hasPrefix($0 + "/") } } }
@@ -1161,17 +1174,98 @@ extension AppModel {
         }
     }
 
+    var isBrowsingFolder: Bool {
+        if case .folder = selectedSection { return true }
+        return false
+    }
+
+    var currentFolderURL: URL? {
+        switch selectedSection {
+        case let .folder(path): return URL(fileURLWithPath: path)
+        case .all: return library.map { URL(fileURLWithPath: $0.rootPath) }
+        default: return nil
+        }
+    }
+
+    func acceptDrop(_ providers: [NSItemProvider], destination: URL, allowInternalMove: Bool) -> Bool {
+        guard let library, !isTransferring, !isScanning else { return false }
+        let target = destination.resolvingSymlinksInPath().standardizedFileURL
+        guard target.path == library.rootPath || target.path.hasPrefix(library.rootPath + "/") else { return false }
+        if let internalProvider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(ModelDragContent.pasteboardType) }) {
+            guard allowInternalMove else { return false }
+            internalProvider.loadDataRepresentation(forTypeIdentifier: ModelDragContent.pasteboardType) { data, _ in
+                guard let data, let payload = String(data: data, encoding: .utf8) else { return }
+                Task { @MainActor in self.moveDroppedProjects(payload, libraryID: library.id, target: target) }
+            }
+            return true
+        }
+        let files = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
+        if files.isEmpty, allowInternalMove, let textProvider = providers.first(where: {
+            $0.hasItemConformingToTypeIdentifier(UTType.utf8PlainText.identifier)
+        }) {
+            textProvider.loadItem(forTypeIdentifier: UTType.utf8PlainText.identifier, options: nil) { item, _ in
+                let payload = (item as? String) ?? (item as? Data).flatMap { String(data: $0, encoding: .utf8) }
+                if let payload { Task { @MainActor in self.moveDroppedProjects(payload, libraryID: library.id, target: target) } }
+            }
+            return true
+        }
+        guard !files.isEmpty else { return false }
+        isTransferring = true
+        let (incoming, continuation) = AsyncStream<URL?>.makeStream()
+        let pending = DispatchGroup()
+        for file in files {
+            pending.enter()
+            file.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                let url = (item as? URL) ?? (item as? Data).flatMap { URL(dataRepresentation: $0, relativeTo: nil) }
+                    ?? (item as? String).flatMap(URL.init(string:))
+                continuation.yield(url?.isFileURL == true ? url : nil)
+                pending.leave()
+            }
+        }
+        pending.notify(queue: .global()) { continuation.finish() }
+        Task {
+            var loaded: [URL] = []
+            for await url in incoming { if let url { loaded.append(url.standardizedFileURL) } }
+            let urls = loaded.sorted { $0.path < $1.path }
+            let report = await Task.detached(priority: .userInitiated) {
+                ModelImportService.copy(urls, to: target)
+            }.value
+            isTransferring = false
+            let summary = L10n.format("Copied %ld models to %@ · %ld name conflicts", report.copied, target.lastPathComponent, report.renamed)
+            let renamed = report.renamedFiles.prefix(3).joined(separator: " · ")
+            dragHint = renamed.isEmpty ? summary : summary + "\n" + renamed + (report.renamed > 3 ? " …" : "")
+            if !report.failures.isEmpty || urls.count != files.count {
+                let unreadable = urls.count == files.count ? [] : [L10n.text("Some dropped file URLs could not be read.")]
+                errorMessage = (report.failures + unreadable).joined(separator: "\n")
+            }
+            if pendingRefresh { refreshLibrary() }
+            else if report.copied > 0 { refreshLibrary(scopes: [target.path]) }
+        }
+        return true
+    }
+
+    private func moveDroppedProjects(_ payload: String, libraryID: Int64, target: URL) {
+        guard library?.id == libraryID, !isScanning, !isTransferring else { return }
+        let ids = Set(payload.split(whereSeparator: \.isNewline).map(String.init))
+        let items = projects.filter { ids.contains($0.id) && $0.directoryPath != target.path }
+        guard !items.isEmpty else { return }
+        transferRequest = TransferRequest(projects: items, groups: [], copy: false, destination: target)
+    }
+
     func createFolder(parent: URL, name: String) throws {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name != ".", name != "..", !name.contains("/"), !name.contains(":"), !name.contains("\0") else {
             throw TransferFailure(message: L10n.text("Enter a folder name without / or :."))
         }
-        let destination = parent.appendingPathComponent(name, isDirectory: true)
+        let destination = parent.resolvingSymlinksInPath().standardizedFileURL.appendingPathComponent(name, isDirectory: true)
         guard !FileManager.default.fileExists(atPath: destination.path) else {
             throw TransferFailure(message: L10n.text("A file or folder with this name already exists."))
         }
         try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
-        folderCreationProject = nil
-        rescan()
+        folderCreationRequest = nil
+        if let library, destination.path.hasPrefix(library.rootPath + "/") {
+            scannedDirectoryPaths.append(destination.path)
+            rebuildBrowser()
+        }
     }
 }

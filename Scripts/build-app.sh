@@ -8,10 +8,14 @@ cd "$ROOT"
 "$ROOT/Scripts/build-icon.sh"
 ARM_SCRATCH="$ROOT/.build/arm64"
 INTEL_SCRATCH="$ROOT/.build/x86_64"
+INTEL_TRIPLE="x86_64-apple-macosx14.0"
+# SwiftPM uses each dependency's deployment target unless it is overridden.
+# Build the Intel dependencies for lokrel's macOS 14 floor so they do not autolink older runtime shims.
+INTEL_TARGET_ARGS=(--triple "$INTEL_TRIPLE" -Xswiftc -target -Xswiftc "$INTEL_TRIPLE")
 swift build -c release --triple arm64-apple-macosx14.0 --scratch-path "$ARM_SCRATCH"
-swift build -c release --triple x86_64-apple-macosx14.0 --scratch-path "$INTEL_SCRATCH"
+swift build -c release "${INTEL_TARGET_ARGS[@]}" --scratch-path "$INTEL_SCRATCH"
 ARM_BIN_DIR="$(swift build -c release --triple arm64-apple-macosx14.0 --scratch-path "$ARM_SCRATCH" --show-bin-path)"
-INTEL_BIN_DIR="$(swift build -c release --triple x86_64-apple-macosx14.0 --scratch-path "$INTEL_SCRATCH" --show-bin-path)"
+INTEL_BIN_DIR="$(swift build -c release "${INTEL_TARGET_ARGS[@]}" --scratch-path "$INTEL_SCRATCH" --show-bin-path)"
 ARM_BIN="$ARM_BIN_DIR/lokrel"
 INTEL_BIN="$INTEL_BIN_DIR/lokrel"
 SPARKLE_FRAMEWORK="$ARM_BIN_DIR/Sparkle.framework"

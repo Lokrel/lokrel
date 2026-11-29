@@ -13,6 +13,7 @@ struct TransferRequest: Identifiable {
 struct FileTransfer: Identifiable, Sendable {
     let source: URL
     let destination: URL
+    var copyOnMove = false
     var id: String { source.path }
 }
 
@@ -57,35 +58,49 @@ enum ProjectTransferService {
             let group = groupByProject[project.id]
             if let group, !selectedGroups.contains(group.id) { continue }
             let groupName = group.map { folderName($0.name) + " - " + String($0.fingerprint.prefix(8)) }
-            let directory = groupName.map { parent.appendingPathComponent($0, isDirectory: true) } ?? parent
-            if !request.copy && project.directoryURL.resolvingSymlinksInPath().standardizedFileURL == directory { continue }
-            if reservedStems[directory.path] == nil {
-                let names = (try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
-                reservedStems[directory.path] = Set(names.map { $0.deletingPathExtension().lastPathComponent.lowercased() })
+            let groupDirectory = groupName.map { parent.appendingPathComponent($0, isDirectory: true) } ?? parent
+            if !request.copy && project.directoryURL.resolvingSymlinksInPath().standardizedFileURL == groupDirectory { continue }
+            if reservedStems[groupDirectory.path] == nil {
+                let names = (try? fm.contentsOfDirectory(at: groupDirectory, includingPropertiesForKeys: nil)) ?? []
+                reservedStems[groupDirectory.path] = Set(names.map { $0.deletingPathExtension().lastPathComponent.lowercased() })
             }
+            let dependencies = Set(try project.files.filter { $0.fileExtension.lowercased() == "obj" }
+                .flatMap { try ModelImportService.objDependencies(for: $0.url) })
+            let additionalAssets = dependencies.subtracting(project.files.map(\.url)).sorted { $0.path < $1.path }
+            let sourcePrefix = project.directoryPath.count + 1
             let base = folderName(project.name)
             var suffix = 1
             var stem = base
             var files: [FileTransfer] = []
+            var directory = groupDirectory
             while true {
+                directory = !dependencies.isEmpty && suffix > 1
+                    ? groupDirectory.appendingPathComponent(stem, isDirectory: true) : groupDirectory
+                let destination = directory
                 // Every companion shares the model stem, including README, so a rescan keeps it attached.
                 files = project.files.map { file in
                     let sameType = project.files.filter { $0.fileExtension.lowercased() == file.fileExtension.lowercased() }
                     let originalStem = file.url.deletingPathExtension().lastPathComponent.lowercased()
                     let isReadme = originalStem == "readme" || originalStem.hasSuffix(".readme")
                     let attachment = isReadme && sameType.count > 1 ? ".readme" : ""
-                    return FileTransfer(source: file.url, destination: directory.appendingPathComponent(stem + attachment + "." + file.fileExtension))
+                    if dependencies.contains(file.url) {
+                        return FileTransfer(source: file.url, destination: destination.appendingPathComponent(file.filename), copyOnMove: true)
+                    }
+                    return FileTransfer(source: file.url, destination: destination.appendingPathComponent(stem + attachment + "." + file.fileExtension))
+                }
+                files += additionalAssets.map {
+                    FileTransfer(source: $0, destination: destination.appendingPathComponent(String($0.path.dropFirst(sourcePrefix))), copyOnMove: true)
                 }
                 let paths = files.map { $0.destination.path.lowercased() }
                 guard Set(paths).count == paths.count else {
                     throw TransferFailure(message: L10n.format("%@ has multiple companion files of the same type. Resolve these names before transferring.", project.displayName))
                 }
-                if reservedStems[directory.path]?.contains(stem.lowercased()) != true &&
+                if reservedStems[groupDirectory.path]?.contains(stem.lowercased()) != true &&
                     !files.contains(where: { fm.fileExists(atPath: $0.destination.path) || reservedPaths.contains($0.destination.path.lowercased()) }) { break }
                 suffix += 1
                 stem = "\(base) (\(suffix))"
             }
-            reservedStems[directory.path, default: []].insert(stem.lowercased())
+            reservedStems[groupDirectory.path, default: []].insert(stem.lowercased())
             reservedPaths.formUnion(files.map { $0.destination.path.lowercased() })
             result.append(ProjectTransfer(project: project, directory: directory, files: files, groupID: group?.id, groupName: group?.name))
         }
@@ -100,8 +115,11 @@ enum ProjectTransferService {
             throw TransferFailure(message: L10n.text("The destination folder is not writable."))
         }
         let required = plans.reduce(Int64(0)) { $0 + $1.project.size }
-        if let values = try? parent.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]),
-           let available = values.volumeAvailableCapacityForImportantUsage, available < required {
+        if let values = try? parent.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey]),
+           let available = values.volumeAvailableCapacityForImportantUsage.flatMap({ $0 > 0 ? $0 : nil })
+               ?? values.volumeAvailableCapacity.flatMap({ $0 > 0 ? Int64($0) : nil })
+               ?? ((try? fm.attributesOfFileSystem(forPath: parent.path)[.systemFreeSize]) as? NSNumber)?.int64Value,
+           available < required {
             throw TransferFailure(message: L10n.format("The destination needs at least %@ of free space.", ByteCountFormatter.string(fromByteCount: required, countStyle: .file)))
         }
         for plan in plans {
@@ -146,7 +164,14 @@ enum ProjectTransferService {
                 try fm.createDirectory(at: plan.directory, withIntermediateDirectories: true)
                 for file in plan.files {
                     let expected = try digest(file.source)
-                    if copy { try fm.copyItem(at: file.source, to: file.destination) }
+                    let destinationParent = file.destination.deletingLastPathComponent()
+                    let canonicalDirectory = plan.directory.resolvingSymlinksInPath().path
+                    let canonicalParent = destinationParent.resolvingSymlinksInPath().path
+                    guard canonicalParent == canonicalDirectory || canonicalParent.hasPrefix(canonicalDirectory + "/") else {
+                        throw CocoaError(.fileWriteInvalidFileName)
+                    }
+                    if file.copyOnMove { try fm.createDirectory(at: destinationParent, withIntermediateDirectories: true) }
+                    if copy || file.copyOnMove { try fm.copyItem(at: file.source, to: file.destination) }
                     else { try fm.moveItem(at: file.source, to: file.destination) }
                     completed.append(file)
                     guard try digest(file.destination) == expected else {
@@ -164,12 +189,12 @@ enum ProjectTransferService {
                 lines.append(L10n.format("FAILED: %@: %@", plan.project.displayName, error.localizedDescription))
                 for file in completed.reversed() {
                     do {
-                        if copy { try fm.removeItem(at: file.destination) }
+                        if copy || file.copyOnMove { try fm.removeItem(at: file.destination) }
                         else { try fm.moveItem(at: file.destination, to: file.source) }
                     } catch { lines.append(L10n.format("  ROLLBACK FAILED: %@", error.localizedDescription)) }
                 }
                 if !copy {
-                    let remaining = completed.filter { fm.fileExists(atPath: $0.destination.path) }
+                    let remaining = completed.filter { !$0.copyOnMove && fm.fileExists(atPath: $0.destination.path) }
                     if !remaining.isEmpty {
                         let remainingIDs = Set(remaining.map(\.id))
                         let actualFiles = plan.files.map { file in
