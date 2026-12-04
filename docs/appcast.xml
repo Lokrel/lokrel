@@ -6,6 +6,15 @@
         <description>Stable lokrel releases for macOS.</description>
         <language>en</language>
         <item>
+            <title>1.4.2</title>
+            <pubDate>Fri, 04 Dec 2026 12:54:40 +0800</pubDate>
+            <link>https://github.com/Lokrel/lokrel/releases/latest</link>
+            <sparkle:version>9</sparkle:version>
+            <sparkle:shortVersionString>1.4.2</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/Lokrel/lokrel/releases/download/v1.4.2/Lokrel-1.4.2-macOS-Universal.dmg" length="8581526" type="application/octet-stream" sparkle:edSignature="ZyZfSUSKo1gbqoyiYaES1ez/b7g36SvGhtYXEPvx1BO9V4Te6rIll6yXevn4TycYuMsoKtkWXegPbn7KqMpACA=="/>
+        </item>
+        <item>
             <title>1.4.1</title>
             <pubDate>Sun, 29 Nov 2026 21:58:53 +0800</pubDate>
             <link>https://github.com/Lokrel/lokrel/releases/latest</link>
