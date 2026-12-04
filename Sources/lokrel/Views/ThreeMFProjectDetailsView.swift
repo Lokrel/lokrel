@@ -6,6 +6,7 @@ struct ThreeMFProjectDetailsView: View {
     let project: ModelProject
     let file: ModelFile
     @State private var details: ThreeMFProjectDetails?
+    @State private var lookedUpSourceURL: String?
     @State private var failed = false
     @State private var selectedImage: ThreeMFProjectDetails.Asset?
     @State private var attachmentError = false
@@ -64,11 +65,17 @@ struct ThreeMFProjectDetailsView: View {
         }
         .task(id: file) {
             details = nil
+            lookedUpSourceURL = nil
             failed = false
             let result = await Task.detached(priority: .userInitiated) { try? ThreeMFProjectDetails.read(file) }.value
             guard !Task.isCancelled else { return }
             details = result
             failed = result == nil
+            if let result, sourcePage(result) == nil {
+                let page = await MakerWorldPageLookup.shared.modelPage(for: result.sourceIdentity)
+                guard !Task.isCancelled else { return }
+                lookedUpSourceURL = page
+            }
         }
         .sheet(item: $selectedImage) { asset in
             VStack {
@@ -87,7 +94,7 @@ struct ThreeMFProjectDetailsView: View {
     }
 
     private func sourcePage(_ details: ThreeMFProjectDetails) -> URL? {
-        [project.sourceURL, details.sourceURL, file.id == project.primaryFile?.id ? project.embeddedSourceURL : nil]
+        [project.sourceURL, details.sourceURL, file.id == project.primaryFile?.id ? project.embeddedSourceURL : nil, lookedUpSourceURL]
             .compactMap { $0 }.first(where: isUsefulSourceURL).flatMap(URL.init(string:))
     }
 

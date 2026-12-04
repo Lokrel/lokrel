@@ -1,4 +1,5 @@
 #if DEBUG
+import Darwin
 import Foundation
 import SceneKit
 
@@ -29,6 +30,7 @@ enum RoundThreeValidation {
         defer { try? fm.removeItem(at: workspace) }
         try UpgradeValidation.makeModel(a.appendingPathComponent("Model2.3mf"), modelID: "CN8c2b9994d6c83b")
         try UpgradeValidation.makeModel(b.appendingPathComponent("Model10.3mf"), modelID: "12345")
+        try validateDownloadLinks(a.appendingPathComponent("Model2.3mf"))
         try fm.setAttributes([.creationDate: Date(timeIntervalSince1970: 1_600_000_000), .modificationDate: Date(timeIntervalSince1970: 1_650_000_000)], ofItemAtPath: a.appendingPathComponent("Model2.3mf").path)
         try fm.setAttributes([.creationDate: Date(timeIntervalSince1970: 1_620_000_000), .modificationDate: Date(timeIntervalSince1970: 1_630_000_000)], ofItemAtPath: b.appendingPathComponent("Model10.3mf").path)
         let db = try DatabaseStore(path: workspace.appendingPathComponent("index.sqlite").path)
@@ -103,6 +105,30 @@ enum RoundThreeValidation {
         let forced = try LibraryScanner.scanSynchronously(rootURL: b, trackedProjects: reloaded, forceSources: true)
         try check(forced.parsedModelCount == 2, "Full rescan must reparse sources inside and outside the root")
         print("Round three validation passed: source identity, cache, partial updates, file IDs, manual metadata, sorting, export README")
+    }
+
+    private static func validateDownloadLinks(_ file: URL) throws {
+        let attribute = "com.apple.metadata:kMDItemWhereFroms"
+        let page = "https://makerworld.com.cn/zh/models/2808662"
+        let makerWorld = "https://makerworld.bblmw.cn/makerworld/model/CN8c2b9994d6c83b/instance/model.3mf?at=token&key=key&uid=1"
+        let future = Int(Date().timeIntervalSince1970) + 3600
+        let cases: [(url: String, expired: Bool)] = [
+            (makerWorld + "&exp=1", true),
+            (makerWorld + "&exp=\(future)", false),
+            ("https://downloader.cults3d.com/model.3mf?Expires=1&Signature=test&Key-Pair-Id=test", true),
+            ("https://internal-creality-cn.oss-cn-hangzhou.aliyuncs.com/model.3mf?Expires=1&Signature=test&OSSAccessKeyId=test", true),
+            ("https://example.com/model.3mf?exp=1", false)
+        ]
+        defer { _ = removexattr(file.path, attribute, 0) }
+        for test in cases {
+            let data = try PropertyListSerialization.data(fromPropertyList: [test.url, page], format: .binary, options: 0)
+            let result = data.withUnsafeBytes { setxattr(file.path, attribute, $0.baseAddress, $0.count, 0, 0) }
+            try check(result == 0, "Could not set test download provenance")
+            let source = ModelSourceResolver.resolve(fileURL: file)
+            try check(source.downloadURL?.absoluteString == (test.expired ? nil : test.url), "Original download availability must respect signature expiry")
+            try check(source.downloadExpired == test.expired, "The inspector must be able to explain why the link is unavailable")
+            try check(source.modelURL == page, "Download expiry must not affect the public model page")
+        }
     }
 
     static func benchmark() throws {

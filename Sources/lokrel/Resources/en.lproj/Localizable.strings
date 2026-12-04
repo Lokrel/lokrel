@@ -103,6 +103,7 @@
 "Model Information" = "Model Information";
 "Model card size" = "Model card size";
 "Model page not identified" = "Model page not identified";
+"Looking up MakerWorld model page…" = "Looking up MakerWorld model page…";
 "Modified" = "Modified";
 "Move Down" = "Move Down";
 "Move Model to Trash?" = "Move Model to Trash?";
@@ -134,6 +135,7 @@
 "Organize Source Groups?" = "Organize Source Groups?";
 "Organize source groups…" = "Organize source groups…";
 "Original Download" = "Original Download";
+"The original download link has expired." = "The original download link has expired.";
 "Original Name" = "Original Name";
 "Please enter a valid http or https link." = "Please enter a valid http or https link.";
 "Please wait while lokrel scans your models. This window closes when scanning finishes." = "Please wait while lokrel scans your models. This window closes when scanning finishes.";

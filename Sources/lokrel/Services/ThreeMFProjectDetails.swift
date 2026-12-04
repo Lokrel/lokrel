@@ -22,6 +22,7 @@ struct ThreeMFProjectDetails: Sendable {
 
     let metadata: ExtractedModelMetadata
     let sourceURL: String?
+    let sourceIdentity: String?
     let assets: [Asset]
 
     private static let imageExtensions: Set<String> = ["png", "jpeg", "jpg", "webp", "gif", "heic"]
@@ -57,7 +58,7 @@ struct ThreeMFProjectDetails: Sendable {
             return first.path.localizedStandardCompare(second.path) == .orderedAscending
         }
         let source = ModelSourceResolver.resolve(fileURL: file.url, metadata: metadata)
-        return Self(metadata: metadata, sourceURL: source.modelURL, assets: assets)
+        return Self(metadata: metadata, sourceURL: source.modelURL, sourceIdentity: source.identity, assets: assets)
     }
 
     static func preview(_ asset: Asset, in url: URL, maxPixels: Int) throws -> CGImage? {

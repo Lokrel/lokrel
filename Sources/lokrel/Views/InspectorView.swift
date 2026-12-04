@@ -28,6 +28,7 @@ struct ProjectInspector: View {
     @State private var details: EditableModelDetails
     @State private var extractedMetadata: ExtractedModelMetadata?
     @State private var isLoadingMetadata = false
+    @State private var isLookingUpModelPage = false
     @State private var sourceInfo = ModelSourceInfo()
 
     init(project: ModelProject, appModel: AppModel, informationOnly: Bool = false) {
@@ -95,16 +96,14 @@ struct ProjectInspector: View {
                 }
 
                 InspectorSection(L10n.text("Source / Download")) {
-                    if let detected = project.embeddedSourceURL, !detected.isEmpty, let destination = URL(string: detected) {
+                    if let detected = sourceInfo.modelURL ?? project.embeddedSourceURL, !detected.isEmpty, let destination = URL(string: detected) {
                         Text(L10n.text("Detected Model Page")).font(.caption).foregroundStyle(.secondary)
                         Link(detected, destination: destination)
                             .font(.caption).lineLimit(2).textSelection(.enabled)
+                    } else if isLookingUpModelPage {
+                        ProgressView(L10n.text("Looking up MakerWorld model page…")).controlSize(.small)
                     } else {
                         Text(L10n.text("Model page not identified")).font(.caption).foregroundStyle(.secondary)
-                    }
-                    if !project.sourceIdentity.isEmpty && (project.embeddedSourceURL ?? "").isEmpty {
-                        Text(L10n.text("Source identified for grouping. The file does not contain a public model-page address."))
-                            .font(.caption2).foregroundStyle(.secondary)
                     }
                     if let platform = sourceInfo.platform ?? (project.sourceIdentity.isEmpty ? nil : "MakerWorld") {
                         MetadataRow(label: L10n.text("Website"), value: platform)
@@ -112,6 +111,8 @@ struct ProjectInspector: View {
                     if let download = sourceInfo.downloadURL {
                         Button(L10n.text("Original Download")) { appModel.openSourceURL(download.absoluteString) }.buttonStyle(.link)
                         Text(L10n.text("Download links may expire.")).font(.caption2).foregroundStyle(.secondary)
+                    } else if sourceInfo.downloadExpired {
+                        Text(L10n.text("The original download link has expired.")).font(.caption2).foregroundStyle(.secondary)
                     }
                     Text(L10n.text("Custom Model Page")).font(.caption).foregroundStyle(.secondary)
                     TextField("https://…", text: $details.sourceURL)
@@ -236,20 +237,31 @@ struct ProjectInspector: View {
 
     private func loadMetadata() async {
         guard let file = project.primaryFile else { return }
-        sourceInfo = await Task.detached(priority: .utility) {
-            ModelSourceResolver.resolve(fileURL: file.url)
-        }.value
-        guard !Task.isCancelled else { return }
+        sourceInfo = ModelSourceInfo()
+        isLookingUpModelPage = false
         isLoadingMetadata = true
         let metadata = await ThreeMFMetadataService.shared.metadata(for: project)
         guard !Task.isCancelled else { return }
+        let source = await Task.detached(priority: .utility) {
+            ModelSourceResolver.resolve(fileURL: file.url, metadata: metadata)
+        }.value
+        guard !Task.isCancelled else { return }
+        sourceInfo = source
         extractedMetadata = metadata
         isLoadingMetadata = false
-        guard let metadata else { return }
-        if details.author.isEmpty { details.author = metadata.designer ?? "" }
-        if details.license.isEmpty { details.license = metadata.license ?? "" }
-        if details.modelDescription.isEmpty { details.modelDescription = metadata.description ?? "" }
-
+        if let metadata {
+            if details.author.isEmpty { details.author = metadata.designer ?? "" }
+            if details.license.isEmpty { details.license = metadata.license ?? "" }
+            if details.modelDescription.isEmpty { details.modelDescription = metadata.description ?? "" }
+        }
+        if source.modelURL == nil, (project.embeddedSourceURL ?? "").isEmpty,
+           let identity = source.identity ?? (project.sourceIdentity.isEmpty ? nil : project.sourceIdentity) {
+            isLookingUpModelPage = true
+            let page = await MakerWorldPageLookup.shared.modelPage(for: identity)
+            guard !Task.isCancelled else { return }
+            sourceInfo.modelURL = page
+            isLookingUpModelPage = false
+        }
     }
 
     private func displayLabel(_ name: String) -> String {

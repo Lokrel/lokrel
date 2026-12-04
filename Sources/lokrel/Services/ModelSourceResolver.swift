@@ -6,6 +6,36 @@ struct ModelSourceInfo: Sendable {
     var identity: String?
     var platform: String?
     var downloadURL: URL?
+    var downloadExpired = false
+}
+
+actor MakerWorldPageLookup {
+    static let shared = MakerWorldPageLookup()
+    private var pages: [String: String] = [:]
+
+    func modelPage(for identity: String?) async -> String? {
+        guard let identity,
+              let suffix = identity.range(of: #"(?<=^makerworld-cn-model:cn)[0-9a-f]+$"#, options: .regularExpression) else { return nil }
+        if let page = pages[identity] { return page }
+
+        // Bambu Studio resolves DesignModelId through this service. The API expects an uppercase CN prefix.
+        let designID = "CN" + identity[suffix]
+        guard let url = URL(string: "https://api.bambulab.cn/v1/design-service/model/" + designID) else { return nil }
+        var request = URLRequest(url: url, timeoutInterval: 8)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let model = try? JSONDecoder().decode(Model.self, from: data),
+              model.id > 0 else { return nil }
+        let page = "https://makerworld.com.cn/zh/models/\(model.id)"
+        pages[identity] = page
+        return page
+    }
+
+    private struct Model: Decodable {
+        let id: Int
+    }
 }
 
 enum ModelSourceResolver {
@@ -96,9 +126,25 @@ enum ModelSourceResolver {
         }
         if let first = origins.first, modelPage(first) == nil, let url = URL(string: first),
            ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.path != "/", !url.path.isEmpty {
-            info.downloadURL = url
+            info.downloadExpired = isExpiredDownload(url)
+            if !info.downloadExpired { info.downloadURL = url }
         }
         return info
+    }
+
+    private static func isExpiredDownload(_ url: URL) -> Bool {
+        guard let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return false }
+        let expiryName: String
+        if url.host?.lowercased() == "makerworld.bblmw.cn" {
+            expiryName = "exp"
+        } else if query.contains(where: { $0.name == "Signature" }) {
+            expiryName = "Expires"
+        } else {
+            return false
+        }
+        guard let value = query.first(where: { $0.name == expiryName })?.value,
+              let expiry = Int(value) else { return false }
+        return TimeInterval(expiry) <= Date().timeIntervalSince1970
     }
 
     static func internalIdentity(_ value: String) -> String? {

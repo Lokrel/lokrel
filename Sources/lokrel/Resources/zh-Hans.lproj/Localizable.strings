@@ -103,6 +103,7 @@
 "Model Information" = "模型信息";
 "Model card size" = "模型卡片大小";
 "Model page not identified" = "未识别到模型网页";
+"Looking up MakerWorld model page…" = "正在查找 MakerWorld 模型主页…";
 "Modified" = "修改时间";
 "Move Down" = "下移";
 "Move Model to Trash?" = "将模型移到废纸篓？";
@@ -134,6 +135,7 @@
 "Organize Source Groups?" = "整理同来源分组？";
 "Organize source groups…" = "整理同来源分组…";
 "Original Download" = "原始下载链接";
+"The original download link has expired." = "原始下载链接已过期。";
 "Original Name" = "原始名称";
 "Please enter a valid http or https link." = "请输入有效的 http 或 https 链接。";
 "Please wait while lokrel scans your models. This window closes when scanning finishes." = "Lokrel 正在扫描模型，请稍候。扫描完成后此窗口将自动关闭。";
