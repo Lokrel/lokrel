@@ -5,7 +5,7 @@
 **A native macOS asset manager for local 3D printing model libraries.**  
 **本地 3D 打印模型库的原生 macOS 资源管理器。**
 
-Current version / 当前版本: `1.4.1`
+Current version / 当前版本: `1.4.2`
 
 [Download / 下载](#download--下载) · [Documentation / 文档](https://lokrel.github.io/lokrel/) · [Donate / 捐赠](#donate--捐赠)
 
@@ -29,9 +29,9 @@ lokrel organizes 3D-printing models like a photo library. A model and its relate
 
 ### macOS (Universal 2) / macOS（Universal 2）
 
-- [下载 Lokrel 1.4.1 DMG / Download Lokrel 1.4.1 DMG](https://github.com/Lokrel/lokrel/releases/download/v1.4.1/Lokrel-1.4.1-macOS-Universal.dmg)
-- [SHA-256 校验文件 / SHA-256 checksum](https://github.com/Lokrel/lokrel/releases/download/v1.4.1/Lokrel-1.4.1-macOS-Universal.dmg.sha256)
-- [GitHub 发布说明 / Release notes](https://github.com/Lokrel/lokrel/releases/tag/v1.4.1)
+- [下载 Lokrel 1.4.2 DMG / Download Lokrel 1.4.2 DMG](https://github.com/Lokrel/lokrel/releases/download/v1.4.2/Lokrel-1.4.2-macOS-Universal.dmg)
+- [SHA-256 校验文件 / SHA-256 checksum](https://github.com/Lokrel/lokrel/releases/download/v1.4.2/Lokrel-1.4.2-macOS-Universal.dmg.sha256)
+- [GitHub 发布说明 / Release notes](https://github.com/Lokrel/lokrel/releases/tag/v1.4.2)
 
 安装包已通过 Apple 公证。已安装的用户可以在 Lokrel 菜单中选择「检查更新…」。
 
@@ -39,13 +39,13 @@ The installer is notarized by Apple. If Lokrel is already installed, choose “C
 
 ### 百度网盘下载 / Baidu Netdisk Download
 
-- [百度网盘下载 1.4.1 / Download 1.4.1 via Baidu Netdisk](https://pan.baidu.com/s/1Agvi_lA2MNQdVSKFDBDK7A?pwd=hpvl)，提取码 / extraction code `hpvl`。
+- [百度网盘下载 1.4.2 / Download 1.4.2 via Baidu Netdisk](https://pan.baidu.com/s/1QAn_XI5cfxbYqrlZ97xHDw?pwd=eq6l)，提取码 / extraction code `eq6l`。
 
-## 1.4.1 更新 / What's New in 1.4.1
+## 1.4.2 更新 / What's New in 1.4.2
 
-修复资料库根目录的「包含子文件夹」开关。关闭时只显示当前目录直属模型，开启时同时显示各级子目录中的模型。「全部模型」视图始终显示整个资料库。
+打开「模型信息」或「项目详情」时，Lokrel 可以从 3MF 中的设计 ID 查询 MakerWorld 中国站的模型主页。已入库的文件无需重新导入。过期的原始下载地址会显示提示，避免打开报错页。
 
-Fixed the Include Subfolders switch at the library root. Turn it off to show models directly in the current folder, or on to include models in nested folders. The All Models view always shows the full library.
+Model Information and Project Details can now look up the original MakerWorld China page from the design ID in a 3MF. Existing library entries work without reimporting. Expired original download links are labeled in Lokrel.
 
 1.4 系列还改进了增量索引和 OBJ 预览，并加入了 3MF 项目详情、访达拖入和文件夹右键新建子文件夹。
 
